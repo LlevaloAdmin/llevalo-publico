@@ -344,7 +344,6 @@ export function AdminAdvertisingPanel({
       <div>
         <p className="text-[10px] font-black uppercase tracking-[0.16em] text-[#FF5722]">Promociones de aliados</p>
         <h2 id="admin-advertising-title" className="mt-1 text-base font-black">Banners de publicidad</h2>
-        <p className="mt-1 text-xs text-slate-500">Los anuncios activos aparecen en Inicio público, cliente y repartidor. La imagen se optimiza y guarda en la base de datos.</p>
       </div>
 
       {error && <p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{error}</p>}

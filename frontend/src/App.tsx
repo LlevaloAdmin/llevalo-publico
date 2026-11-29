@@ -5299,9 +5299,6 @@ export default function App() {
               badge={<span className="rounded-full bg-orange-50 px-2.5 py-1 text-[10px] font-bold text-[#FF5722]">{postulacionesAdmin.length}</span>}
             >
               <div className="space-y-3">
-                <p className={`rounded-xl border p-3 text-[11px] leading-relaxed ${darkMode ? 'border-slate-700 bg-slate-950 text-slate-400' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
-                  El correo sí está confirmado. El teléfono y la identidad no tienen verificación digital: comprueba cédula, persona, vehículo y documentos originales durante la entrevista. Esta etapa todavía no recibe ni almacena fotos de documentos.
-                </p>
                 {postulacionesAdmin.length === 0 ? (
                   <p className="py-4 text-center text-xs text-slate-500">No hay postulaciones pendientes de revisión ni activación.</p>
                 ) : postulacionesAdmin.map(postulacion => (
