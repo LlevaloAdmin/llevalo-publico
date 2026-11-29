@@ -1910,7 +1910,7 @@ export default function App() {
       return;
     }
     if (metodoPagoViaje === 'pago_movil' && !/^\d{1,10}$/.test(referenciaPago.trim())) {
-      alert('Ingresa una referencia de Pago Móvil de máximo 10 dígitos.');
+      alert('Ingresa una referencia de Pago Móvil válida.');
       return;
     }
     if (metodoPagoViaje === 'pago_movil'
@@ -3460,11 +3460,11 @@ export default function App() {
     <div className={`app-shell flex flex-col font-sans transition-colors duration-300 ${usuario ? 'app-shell-authenticated' : ''} ${pasoSolicitud ? 'solicitud-open' : ''} ${darkMode ? 'dark bg-slate-950 text-slate-100' : 'bg-[#FDFBF7] text-slate-800'}`}>
       <header className={`app-header border-b backdrop-blur sticky top-0 z-50 px-4 md:px-10 py-3 flex flex-wrap justify-between items-center gap-y-2 shadow-sm transition-colors ${darkMode ? 'bg-slate-950/90 border-slate-800' : 'bg-[#FDFBF7]/90 border-orange-100'}`}>
         {usuario ? (
-          <div className="flex items-center space-x-3" aria-label="Llévalo">
+          <div className="app-header-brand flex items-center space-x-3" aria-label="Llévalo">
             <div className="brand-logo" aria-label="Llévalo"><img src={darkMode ? '/logo-horizontal-dark.png' : '/logo-horizontal.png'} alt="Llévalo" /></div>
           </div>
         ) : (
-          <button type="button" onClick={() => navegarA('home')} className="flex items-center space-x-3" aria-label="Volver al inicio">
+          <button type="button" onClick={() => navegarA('home')} className="app-header-brand flex items-center space-x-3" aria-label="Volver al inicio">
             <div className="brand-logo" aria-label="Llévalo"><img src={darkMode ? '/logo-horizontal-dark.png' : '/logo-horizontal.png'} alt="Llévalo" /></div>
           </button>
         )}
@@ -3476,16 +3476,16 @@ export default function App() {
           {usuario && <button onClick={() => navegarA('perfil')} className={`px-5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${activeTab === 'perfil' ? 'bg-[#FF5722] text-white shadow-sm' : (darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900')}`}>Perfil</button>}
         </nav>
 
-        <div className="flex items-center space-x-2 md:space-x-3">
+        <div className="app-header-controls flex items-center gap-1.5 md:gap-3">
           {usuario ? (
             <>
               {tasasCambio && (
-                <span title="Equivalente del dólar según la tasa BCV" className={`inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-xs font-bold leading-tight sm:px-4 sm:text-sm ${darkMode ? 'border-slate-700 bg-slate-900 text-slate-100' : 'border-orange-100 bg-white text-slate-700'}`}>
+                <span title="Equivalente del dólar según la tasa BCV" className={`app-header-rate inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-xs font-bold leading-tight sm:px-4 sm:text-sm ${darkMode ? 'border-slate-700 bg-slate-900 text-slate-100' : 'border-orange-100 bg-white text-slate-700'}`}>
                   <span className="whitespace-nowrap text-slate-500 dark:text-slate-400">Dólar BCV</span>
                   <span className="whitespace-nowrap text-sm font-black sm:text-base">{formatoMoneda(tasasCambio.bolivaresPorDolar)}</span>
                 </span>
               )}
-              <button type="button" onClick={() => navegarA('perfil')} aria-label="Abrir mi perfil" className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 shadow-sm transition hover:scale-105 ${darkMode ? 'border-slate-700 bg-slate-800' : 'border-white bg-orange-100'}`}>
+              <button type="button" onClick={() => navegarA('perfil')} aria-label="Abrir mi perfil" className={`app-header-avatar flex h-11 w-11 shrink-0 aspect-square items-center justify-center overflow-hidden rounded-full border-2 shadow-sm transition hover:scale-105 ${darkMode ? 'border-slate-700 bg-slate-800' : 'border-white bg-orange-100'}`}>
                 {usuario.foto
                   ? <img src={usuario.foto} alt="" className="h-full w-full object-cover" />
                   : <span className="text-sm font-black text-[#FF5722]">{usuario.nombre.slice(0, 1).toUpperCase()}</span>}
@@ -4567,7 +4567,7 @@ export default function App() {
 
                                 <label className="block text-xs font-bold">
                                   Número de comprobante
-                                  <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={10} value={referenciaPago} onChange={event => setReferenciaPago(event.target.value.replace(/[^0-9]/g, ''))} placeholder="Máximo 10 dígitos" className={`mt-1 w-full rounded-2xl border px-3 py-3 ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
+                                  <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={10} value={referenciaPago} onChange={event => setReferenciaPago(event.target.value.replace(/[^0-9]/g, ''))} className={`mt-1 w-full rounded-2xl border px-3 py-3 ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
                                 </label>
                                 <p className="text-[11px] leading-relaxed text-slate-500">Un administrador verificará la referencia. El servicio se publicará para los repartidores solo después de confirmar el pago.</p>
                                 {errorPago && <p role="alert" className="text-xs font-semibold text-red-600">{errorPago}</p>}
@@ -4625,7 +4625,7 @@ export default function App() {
                             ) : !cargandoConfiguracionPago && (
                               <p className="text-amber-700 dark:text-amber-400">Pago Móvil aún no está configurado. Inténtalo más tarde.</p>
                             )}
-                            <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={10} value={referenciaPago} onChange={e => setReferenciaPago(e.target.value.replace(/[^0-9]/g, ''))} placeholder="Máximo 10 dígitos" className={`w-full rounded-xl border px-3 py-2 ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
+                            <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={10} value={referenciaPago} onChange={e => setReferenciaPago(e.target.value.replace(/[^0-9]/g, ''))} className={`w-full rounded-xl border px-3 py-2 ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
                           </div>
                         )}
 

@@ -458,6 +458,51 @@ body {
   box-shadow: 0 8px 24px rgb(34 45 39 / 5%);
 }
 
+@media (max-width: 767px) {
+  .app-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    justify-content: stretch;
+    gap: 0.5rem;
+    padding-inline: 0.75rem;
+  }
+
+  .app-header-brand {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .app-header-brand .brand-logo {
+    width: clamp(90px, 34vw, 138px);
+  }
+
+  .app-header-controls {
+    min-width: 0;
+    gap: 0.375rem;
+  }
+
+  .app-header-rate {
+    width: min(190px, max(100px, calc(100vw - 220px)));
+    min-width: 0;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 0.35rem 0.5rem;
+  }
+
+  .app-header-rate > span:first-child {
+    white-space: normal;
+  }
+
+  .app-header-rate > span:last-child {
+    font-size: clamp(0.72rem, 3vw, 0.95rem);
+  }
+
+  .app-header-avatar {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 .dark .app-header {
   background-color: rgb(2 6 23 / 94%);
   box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
@@ -698,6 +743,7 @@ body {
 }
 
 .ad-banner-carousel {
+  position: relative;
   gap: 0.75rem;
   padding: 0;
   border: 1px solid rgb(148 163 184 / 18%);
@@ -708,6 +754,8 @@ body {
   min-width: 0;
   flex: 0 0 100%;
   overflow: hidden;
+  aspect-ratio: 16 / 5;
+  max-height: 220px;
   border-radius: 1rem;
   scroll-snap-align: start;
 }
