@@ -1005,10 +1005,11 @@ export default function App() {
     const setupSystemBars = async () => {
       if (!Capacitor.isNativePlatform()) return;
       try {
-        await StatusBar.setOverlaysWebView({ overlay: false });
+        await StatusBar.setOverlaysWebView({ overlay: true });
         await StatusBar.setStyle({ style: darkMode ? Style.Light : Style.Dark });
+        await StatusBar.hide();
       } catch (error) {
-        console.error('No se pudieron configurar las barras del sistema:', error);
+        console.error('No se pudo ocultar la barra de estado:', error);
       }
     };
     void setupSystemBars();
@@ -5163,6 +5164,16 @@ export default function App() {
                 )}
               </div>
               <div className={`border-t p-5 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+                <div className="mb-5">
+                  <h3 className={`text-sm font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>¿Necesitas ayuda?</h3>
+                  <p className="mb-3 mt-1 text-xs text-slate-500">Contacta con atención al cliente.</p>
+                  <SupportContact
+                    darkMode={darkMode}
+                    apiUrl={API_URL}
+                    nombreInicial={usuario.nombre}
+                    correoInicial={usuario.email}
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -5819,12 +5830,6 @@ export default function App() {
           </div>
         </div>
       )}
-      <SupportContact
-        darkMode={darkMode}
-        apiUrl={API_URL}
-        nombreInicial={usuario?.nombre || ''}
-        correoInicial={usuario?.email || ''}
-      />
     </div>
   );
 }
