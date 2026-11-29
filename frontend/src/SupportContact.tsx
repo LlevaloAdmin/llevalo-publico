@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Headset, LoaderCircle, Mail, MessageCircle, Send, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
 
 interface SupportContactProps {
   darkMode: boolean;
@@ -26,6 +27,20 @@ export function SupportContact({
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [enviado, setEnviado] = useState(false);
+  const cerrarRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!abierto) return;
+    cerrarRef.current?.focus();
+    const bodyOverflow = document.body.style.overflow;
+    const documentOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = documentOverflow;
+    };
+  }, [abierto]);
 
   const abrirFormulario = () => {
     setNombre(nombreInicial);
@@ -102,9 +117,9 @@ export function SupportContact({
         <span>Contactar atención al cliente</span>
       </button>
 
-      {abierto && (
+      {abierto && createPortal(
         <div
-          className="fixed inset-0 z-[160] flex items-end justify-center bg-slate-950/55 p-3 pt-10 sm:items-center"
+          className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-slate-950/55 p-3 backdrop-blur-md"
           onMouseDown={event => {
             if (event.target === event.currentTarget && !enviando) setAbierto(false);
           }}
@@ -113,7 +128,10 @@ export function SupportContact({
             role="dialog"
             aria-modal="true"
             aria-labelledby="support-title"
-            className={`max-h-full w-full max-w-lg overflow-y-auto rounded-3xl border p-5 shadow-2xl sm:p-6 ${panel}`}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && !enviando) setAbierto(false);
+            }}
+            className={`my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-3xl border p-5 shadow-2xl sm:p-6 ${panel}`}
           >
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
@@ -123,6 +141,7 @@ export function SupportContact({
                 </p>
               </div>
               <button
+                ref={cerrarRef}
                 type="button"
                 aria-label="Cerrar formulario de atención"
                 disabled={enviando}
@@ -218,7 +237,8 @@ export function SupportContact({
               </form>
             )}
           </section>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

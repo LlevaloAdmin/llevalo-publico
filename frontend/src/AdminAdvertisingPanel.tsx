@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Check, ChevronDown, ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import {
   convertirImagenAnuncio,
   proporcionAnuncio,
@@ -70,7 +71,17 @@ function SelectorAnuncio<T extends string>({
   };
 
   useEffect(() => {
-    if (abierto) cerrarRef.current?.focus();
+    if (!abierto) return;
+    cerrarRef.current?.focus();
+
+    const bodyOverflow = document.body.style.overflow;
+    const documentOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = documentOverflow;
+    };
   }, [abierto]);
 
   const renderPreview = (option: OpcionSelectorAnuncio<T>) => {
@@ -111,9 +122,9 @@ function SelectorAnuncio<T extends string>({
         <ChevronDown size={17} className={`shrink-0 text-slate-500 transition-transform ${abierto ? 'rotate-180' : ''}`} />
       </button>
 
-      {abierto && (
+      {abierto && createPortal(
         <div
-          className="fixed inset-0 z-[170] flex items-end justify-center bg-slate-950/55 p-3 backdrop-blur-sm sm:items-center"
+          className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-slate-950/55 p-4 backdrop-blur-md"
           onMouseDown={event => {
             if (event.target === event.currentTarget) cerrar();
           }}
@@ -125,7 +136,7 @@ function SelectorAnuncio<T extends string>({
             onKeyDown={event => {
               if (event.key === 'Escape') cerrar();
             }}
-            className={`ad-choice-dialog w-full max-w-md overflow-hidden rounded-3xl border shadow-2xl ${darkMode ? 'border-slate-700 bg-slate-900 text-slate-100' : 'border-orange-100 bg-white text-slate-900'}`}
+            className={`ad-choice-dialog my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-3xl border shadow-2xl ${darkMode ? 'border-slate-700 bg-slate-900 text-slate-100' : 'border-orange-100 bg-white text-slate-900'}`}
           >
             <header className={`flex items-start justify-between gap-4 border-b p-5 ${darkMode ? 'border-slate-700' : 'border-slate-100'}`}>
               <div>
@@ -137,7 +148,7 @@ function SelectorAnuncio<T extends string>({
                 <X size={19} />
               </button>
             </header>
-            <div role="listbox" aria-label={titulo} className="space-y-2 p-3">
+            <div role="listbox" aria-label={titulo} className="mx-auto max-w-sm space-y-2 p-3">
               {options.map(option => {
                 const seleccionada = option.value === value;
                 return (
@@ -170,7 +181,8 @@ function SelectorAnuncio<T extends string>({
               Toca una opción para aplicarla a la vista previa.
             </div>
           </section>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
@@ -328,7 +340,7 @@ export function AdminAdvertisingPanel({
   const campo = `w-full rounded-xl border px-3 py-2.5 text-xs ${darkMode ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-900'}`;
 
   return (
-    <section className={`space-y-4 rounded-2xl border p-4 ${fondo}`} aria-labelledby="admin-advertising-title">
+    <section className={`mx-auto w-full max-w-4xl space-y-4 rounded-2xl border p-4 ${fondo}`} aria-labelledby="admin-advertising-title">
       <div>
         <p className="text-[10px] font-black uppercase tracking-[0.16em] text-[#FF5722]">Promociones de aliados</p>
         <h2 id="admin-advertising-title" className="mt-1 text-base font-black">Banners de publicidad</h2>
@@ -413,36 +425,46 @@ export function AdminAdvertisingPanel({
         </div>
       </form>
 
-      <div className="space-y-3">
-        <h3 className="text-xs font-black">Anuncios configurados</h3>
-        {cargando ? (
-          <p className="py-4 text-center text-xs text-slate-500">Cargando anuncios…</p>
-        ) : anuncios.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-700">
-            <ImagePlus className="mx-auto text-slate-400" size={24} />
-            <p className="mt-2 text-xs text-slate-500">Todavía no hay banners. Agrega el de High Store para empezar.</p>
-          </div>
-        ) : (
-          anuncios.map(anuncio => (
-            <article key={anuncio.id} className={`flex flex-col gap-3 rounded-xl border p-3 sm:flex-row sm:items-center ${darkMode ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-white'}`}>
-              <div
-                className={`shrink-0 overflow-hidden rounded-lg bg-white ${anuncio.formato === 'square' ? 'h-20 w-20' : anuncio.formato === 'card' ? 'h-20 w-28' : 'h-20 w-40'}`}
-              >
-                <img src={`${apiBaseUrl}${anuncio.imagenUrl}`} alt="" className="h-full w-full" style={{ objectFit: anuncio.ajuste || 'cover' }} loading="lazy" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-black">{anuncio.titulo} {!anuncio.activo && <span className="ml-1 text-amber-600">· Pausado</span>}</p>
-                <a href={anuncio.destinoUrl} target="_blank" rel="noopener noreferrer" className="mt-1 block truncate text-[10px] text-[#FF5722]">{anuncio.destinoUrl}</a>
-                <p className="mt-1 text-[10px] text-slate-500">Orden {anuncio.orden}</p>
-              </div>
-              <div className="flex shrink-0 gap-2">
-                <button type="button" onClick={() => editarAnuncio(anuncio)} aria-label={`Editar ${anuncio.titulo}`} className="rounded-lg border border-slate-200 p-2 text-slate-600 dark:border-slate-700 dark:text-slate-300"><Pencil size={15} /></button>
-                <button type="button" onClick={() => void eliminarAnuncio(anuncio)} aria-label={`Eliminar ${anuncio.titulo}`} className="rounded-lg border border-red-200 p-2 text-red-600 dark:border-red-900 dark:text-red-400"><Trash2 size={15} /></button>
-              </div>
-            </article>
-          ))
-        )}
-      </div>
+      <details className={`group overflow-hidden rounded-2xl border ${darkMode ? 'border-slate-800 bg-slate-900/40' : 'border-orange-100 bg-orange-50/30'}`}>
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4">
+          <span className="text-xs font-black">Anuncios configurados</span>
+          <span className="flex items-center gap-2">
+            <span className={`rounded-full px-2.5 py-1 text-[10px] font-black ${darkMode ? 'bg-slate-800 text-slate-300' : 'bg-white text-slate-600'}`}>
+              {cargando ? '…' : anuncios.length}
+            </span>
+            <ChevronDown size={16} className="transition-transform group-open:rotate-180" />
+          </span>
+        </summary>
+        <div className={`space-y-3 border-t p-3 ${darkMode ? 'border-slate-800' : 'border-orange-100'}`}>
+          {cargando ? (
+            <p className="py-4 text-center text-xs text-slate-500">Cargando anuncios…</p>
+          ) : anuncios.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-700">
+              <ImagePlus className="mx-auto text-slate-400" size={24} />
+              <p className="mt-2 text-xs text-slate-500">Todavía no hay banners. Agrega el de High Store para empezar.</p>
+            </div>
+          ) : (
+            anuncios.map(anuncio => (
+              <article key={anuncio.id} className={`flex flex-col gap-3 rounded-xl border p-3 sm:flex-row sm:items-center ${darkMode ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-white'}`}>
+                <div
+                  className={`shrink-0 overflow-hidden rounded-lg bg-white ${anuncio.formato === 'square' ? 'h-20 w-20' : anuncio.formato === 'card' ? 'h-20 w-28' : 'h-20 w-40'}`}
+                >
+                  <img src={`${apiBaseUrl}${anuncio.imagenUrl}`} alt="" className="h-full w-full" style={{ objectFit: anuncio.ajuste || 'cover' }} loading="lazy" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-black">{anuncio.titulo} {!anuncio.activo && <span className="ml-1 text-amber-600">· Pausado</span>}</p>
+                  <a href={anuncio.destinoUrl} target="_blank" rel="noopener noreferrer" className="mt-1 block truncate text-[10px] text-[#FF5722]">{anuncio.destinoUrl}</a>
+                  <p className="mt-1 text-[10px] text-slate-500">Orden {anuncio.orden}</p>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <button type="button" onClick={() => editarAnuncio(anuncio)} aria-label={`Editar ${anuncio.titulo}`} className="rounded-lg border border-slate-200 p-2 text-slate-600 dark:border-slate-700 dark:text-slate-300"><Pencil size={15} /></button>
+                  <button type="button" onClick={() => void eliminarAnuncio(anuncio)} aria-label={`Eliminar ${anuncio.titulo}`} className="rounded-lg border border-red-200 p-2 text-red-600 dark:border-red-900 dark:text-red-400"><Trash2 size={15} /></button>
+                </div>
+              </article>
+            ))
+          )}
+        </div>
+      </details>
     </section>
   );
 }
