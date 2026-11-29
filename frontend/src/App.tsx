@@ -3809,8 +3809,11 @@ export default function App() {
                               </span>
                               <div className="min-w-0">
                                 <h3 className="text-sm font-black">{etiquetaTipoServicio(pedido.tipo_servicio)} · {codigoPedido(pedido.id)}</h3>
-                                <p className="mt-1 break-words text-xs text-slate-500">{pedido.origen_texto} <ArrowRight size={12} className="mx-1 inline" /> {pedido.destino_texto}</p>
-                                <p className="mt-1 text-[10px] text-slate-400">{pedido.creado_en ? new Date(pedido.creado_en).toLocaleString('es-VE') : ''}</p>
+                                <details className="mt-1 text-xs text-slate-500">
+                                  <summary className="cursor-pointer font-semibold">Mostrar ruta y fecha</summary>
+                                  <p className="mt-2 break-words">{pedido.origen_texto} <ArrowRight size={12} className="mx-1 inline" /> {pedido.destino_texto}</p>
+                                  <p className="mt-1 text-[10px] text-slate-400">{pedido.creado_en ? new Date(pedido.creado_en).toLocaleString('es-VE') : ''}</p>
+                                </details>
                               </div>
                             </div>
                             <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
@@ -3863,8 +3866,11 @@ export default function App() {
                             </span>
                             <div className="min-w-0">
                               <h3 className="text-sm font-black">{etiquetaTipoServicio(pedido.tipo_servicio)} · {codigoPedido(pedido.id)}</h3>
-                              <p className="mt-1 break-words text-xs text-slate-500">{pedido.origen_texto} <ArrowRight size={12} className="mx-1 inline" /> {pedido.destino_texto}</p>
-                              <p className="mt-1 text-[10px] text-slate-400">{new Date(pedido.completado_en).toLocaleString('es-VE')}</p>
+                              <details className="mt-1 text-xs text-slate-500">
+                                <summary className="cursor-pointer font-semibold">Mostrar ruta y fecha</summary>
+                                <p className="mt-2 break-words">{pedido.origen_texto} <ArrowRight size={12} className="mx-1 inline" /> {pedido.destino_texto}</p>
+                                <p className="mt-1 text-[10px] text-slate-400">{new Date(pedido.completado_en).toLocaleString('es-VE')}</p>
+                              </details>
                             </div>
                           </div>
                           <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
@@ -5165,8 +5171,6 @@ export default function App() {
               </div>
               <div className={`border-t p-5 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
                 <div className="mb-5">
-                  <h3 className={`text-sm font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>¿Necesitas ayuda?</h3>
-                  <p className="mb-3 mt-1 text-xs text-slate-500">Contacta con atención al cliente.</p>
                   <SupportContact
                     darkMode={darkMode}
                     apiUrl={API_URL}
@@ -5265,18 +5269,23 @@ export default function App() {
               ) : (
                 <div className="space-y-3">
                   {archivosChatAdmin.map(archivo => (
-                    <article key={archivo.pedido_id} className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between ${darkMode ? 'border-slate-700 bg-slate-950/70' : 'border-slate-200 bg-white'}`}>
-                      <div className="space-y-1 text-xs">
-                        <h3 className="font-black">Pedido #{archivo.pedido_id} · {etiquetaTipoServicio(archivo.tipo_servicio)}</h3>
-                        <p><strong>Cliente:</strong> {archivo.cliente_nombre} · <strong>Repartidor:</strong> {archivo.repartidor_nombre || 'No asignado'}</p>
-                        <p><strong>Inició:</strong> {archivo.iniciado_en ? new Date(archivo.iniciado_en).toLocaleString('es-VE') : 'No registrada'} · <strong>Finalizó:</strong> {new Date(archivo.completado_en).toLocaleString('es-VE')}</p>
-                        <p><strong>Duración:</strong> {etiquetaDuracion(archivo.duracion_segundos)} · <strong>Mensajes:</strong> {archivo.cantidad_mensajes}</p>
-                        <p className="text-[10px] text-slate-500">Disponible hasta {new Date(archivo.vence_en).toLocaleString('es-VE')}</p>
+                    <details key={archivo.pedido_id} className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-700 bg-slate-950/70' : 'border-slate-200 bg-white'}`}>
+                      <summary className="cursor-pointer list-none text-xs font-black">
+                        Pedido #{archivo.pedido_id} · {etiquetaTipoServicio(archivo.tipo_servicio)}
+                        <span className="ml-2 font-medium text-slate-500">{archivo.cantidad_mensajes} mensajes · {new Date(archivo.completado_en).toLocaleDateString('es-VE')}</span>
+                      </summary>
+                      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="space-y-1 text-xs">
+                          <p><strong>Cliente:</strong> {archivo.cliente_nombre} · <strong>Repartidor:</strong> {archivo.repartidor_nombre || 'No asignado'}</p>
+                          <p><strong>Inició:</strong> {archivo.iniciado_en ? new Date(archivo.iniciado_en).toLocaleString('es-VE') : 'No registrada'} · <strong>Finalizó:</strong> {new Date(archivo.completado_en).toLocaleString('es-VE')}</p>
+                          <p><strong>Duración:</strong> {etiquetaDuracion(archivo.duracion_segundos)} · <strong>Mensajes:</strong> {archivo.cantidad_mensajes}</p>
+                          <p className="text-[10px] text-slate-500">Disponible hasta {new Date(archivo.vence_en).toLocaleString('es-VE')}</p>
+                        </div>
+                        <button type="button" onClick={() => void descargarArchivoChatAdmin(archivo.pedido_id)} className="shrink-0 rounded-xl bg-[#FF5722] px-4 py-2.5 text-xs font-black text-white shadow-sm transition hover:bg-[#F4511E]">
+                          Descargar .json.gz
+                        </button>
                       </div>
-                      <button type="button" onClick={() => void descargarArchivoChatAdmin(archivo.pedido_id)} className="shrink-0 rounded-xl bg-[#FF5722] px-4 py-2.5 text-xs font-black text-white shadow-sm transition hover:bg-[#F4511E]">
-                        Descargar .json.gz
-                      </button>
-                    </article>
+                    </details>
                   ))}
                 </div>
               )}
@@ -5697,17 +5706,20 @@ export default function App() {
               ) : (
                 <div className="max-h-[34rem] space-y-3 overflow-y-auto pr-1">
                   {historialPagosAdmin.map(evento => (
-                    <article key={evento.id} className={`space-y-2 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs font-black">{codigoPedido(evento.pedido_id)} · {etiquetaTipoServicio(evento.tipo_servicio)}</p>
-                        <p className="text-[10px] text-slate-500">{new Date(evento.creado_en).toLocaleString('es-VE')}</p>
+                    <details key={evento.id} className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-black">{codigoPedido(evento.pedido_id)} · {evento.accion.replaceAll('_', ' ')}</span>
+                        <span className="font-black">{mostrarMontoPedido(evento.monto)}</span>
+                        <span className="w-full text-[10px] text-slate-500">{etiquetaTipoServicio(evento.tipo_servicio)} · {new Date(evento.creado_en).toLocaleString('es-VE')}</span>
+                      </summary>
+                      <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 text-xs dark:border-slate-800">
+                        <p><strong>Cliente:</strong> {evento.cliente_nombre}</p>
+                        <p><strong>Actor:</strong> {evento.actor_nombre || 'Cuenta eliminada'} ({evento.actor_rol}) · <strong>Pago:</strong> {etiquetaMetodoPago(evento.metodo_pago)} / {evento.estado_pago}</p>
+                        {evento.referencia_pago && <p><strong>Referencia:</strong> {evento.referencia_pago}</p>}
+                        <p className="text-[11px] text-slate-500">{evento.descripcion} · {evento.origen_texto} → {evento.destino_texto}</p>
+                        <p className="text-[11px] text-slate-500">{evento.detalle}</p>
                       </div>
-                      <p className="text-xs"><strong>Cliente:</strong> {evento.cliente_nombre} · <strong>Acción:</strong> {evento.accion.replaceAll('_', ' ')}</p>
-                      <p className="text-xs"><strong>Actor:</strong> {evento.actor_nombre || 'Cuenta eliminada'} ({evento.actor_rol}) · <strong>Pago:</strong> {etiquetaMetodoPago(evento.metodo_pago)} / {evento.estado_pago}</p>
-                      <p className="text-xs"><strong>Monto:</strong> {mostrarMontoPedido(evento.monto)}{evento.referencia_pago ? ` · Referencia: ${evento.referencia_pago}` : ''}</p>
-                      <p className="text-[11px] text-slate-500">{evento.descripcion} · {evento.origen_texto} → {evento.destino_texto}</p>
-                      <p className="text-[11px] text-slate-500">{evento.detalle}</p>
-                    </article>
+                    </details>
                   ))}
                 </div>
               )}

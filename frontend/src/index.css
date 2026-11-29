@@ -708,8 +708,6 @@ body {
   min-width: 0;
   flex: 0 0 100%;
   overflow: hidden;
-  aspect-ratio: 16 / 5;
-  max-height: 220px;
   border-radius: 1rem;
   scroll-snap-align: start;
 }

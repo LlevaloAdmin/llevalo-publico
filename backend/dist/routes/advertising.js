@@ -7,6 +7,8 @@ const rateLimits_1 = require("../middleware/rateLimits");
 const router = (0, express_1.Router)();
 const MAX_IMAGE_BYTES = 650 * 1024;
 const IMAGE_DATA_PATTERN = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
+const formatosValidos = new Set(['square', 'card', 'banner']);
+const ajustesValidos = new Set(['cover', 'fill', 'contain']);
 let tablasAnunciosListas = null;
 const asegurarTablaAnuncios = () => {
     if (!tablasAnunciosListas) {
@@ -19,10 +21,18 @@ const asegurarTablaAnuncios = () => {
         imagen_data BYTEA NOT NULL,
         activo BOOLEAN NOT NULL DEFAULT TRUE,
         orden INTEGER NOT NULL DEFAULT 0,
+        formato VARCHAR(20) NOT NULL DEFAULT 'banner',
+        ajuste VARCHAR(20) NOT NULL DEFAULT 'cover',
         creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
         actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
       )
-    `).then(() => undefined).catch(error => {
+    `).then(async () => {
+            await db_1.pool.query(`
+        ALTER TABLE anuncios_publicitarios
+        ADD COLUMN IF NOT EXISTS formato VARCHAR(20) NOT NULL DEFAULT 'banner',
+        ADD COLUMN IF NOT EXISTS ajuste VARCHAR(20) NOT NULL DEFAULT 'cover'
+      `);
+        }).catch(error => {
             tablasAnunciosListas = null;
             throw error;
         });
@@ -65,12 +75,14 @@ const vistaAnuncio = (row) => ({
     destinoUrl: row.destino_url,
     activo: row.activo,
     orden: row.orden,
+    formato: row.formato,
+    ajuste: row.ajuste,
     actualizadoEn: row.actualizado_en
 });
 router.get('/', async (_req, res) => {
     try {
         await asegurarTablaAnuncios();
-        const result = await db_1.pool.query(`SELECT id, titulo, destino_url, imagen_mime, activo, orden, actualizado_en
+        const result = await db_1.pool.query(`SELECT id, titulo, destino_url, imagen_mime, activo, orden, formato, ajuste, actualizado_en
        FROM anuncios_publicitarios
        WHERE activo = TRUE
        ORDER BY orden, id DESC`);
@@ -113,7 +125,7 @@ router.get('/:id/imagen', async (req, res) => {
 router.get('/admin/list', auth_1.requireAuth, auth_1.requireAdmin, async (_req, res) => {
     try {
         await asegurarTablaAnuncios();
-        const result = await db_1.pool.query(`SELECT id, titulo, destino_url, imagen_mime, activo, orden, actualizado_en
+        const result = await db_1.pool.query(`SELECT id, titulo, destino_url, imagen_mime, activo, orden, formato, ajuste, actualizado_en
        FROM anuncios_publicitarios
        ORDER BY orden, id DESC`);
         res.json({
@@ -134,17 +146,22 @@ router.post('/admin', auth_1.requireAuth, auth_1.requireAdmin, rateLimits_1.admi
     const imagen = validarImagen(req.body?.imagen);
     const orden = req.body?.orden === undefined ? 0 : Number(req.body.orden);
     const activo = req.body?.activo === undefined ? true : req.body.activo;
+    const formato = req.body?.formato === undefined ? 'banner' : req.body.formato;
+    const ajuste = req.body?.ajuste === undefined ? 'cover' : req.body.ajuste;
     if (!titulo || titulo.length > 100 || !destinoUrl || !imagen
         || !Number.isSafeInteger(orden) || orden < 0 || orden > 10_000
+        || typeof formato !== 'string' || !formatosValidos.has(formato)
+        || typeof ajuste !== 'string' || !ajustesValidos.has(ajuste)
         || typeof activo !== 'boolean') {
         res.status(400).json({ error: 'Revisa el nombre, enlace HTTPS, imagen y orden del anuncio.' });
         return;
     }
     try {
         await asegurarTablaAnuncios();
-        const result = await db_1.pool.query(`INSERT INTO anuncios_publicitarios (titulo, destino_url, imagen_mime, imagen_data, orden, activo)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, titulo, destino_url, imagen_mime, activo, orden, actualizado_en`, [titulo, destinoUrl, imagen.mime, imagen.data, orden, activo]);
+        const result = await db_1.pool.query(`INSERT INTO anuncios_publicitarios
+       (titulo, destino_url, imagen_mime, imagen_data, orden, activo, formato, ajuste)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING id, titulo, destino_url, imagen_mime, activo, orden, formato, ajuste, actualizado_en`, [titulo, destinoUrl, imagen.mime, imagen.data, orden, activo, formato, ajuste]);
         res.status(201).json({ anuncio: vistaAnuncio(result.rows[0]) });
     }
     catch (error) {
@@ -159,26 +176,26 @@ router.put('/admin/:id', auth_1.requireAuth, auth_1.requireAdmin, rateLimits_1.a
     const imagen = req.body?.imagen === undefined ? null : validarImagen(req.body.imagen);
     const activo = req.body?.activo;
     const orden = Number(req.body?.orden);
+    const formato = req.body?.formato === undefined ? null : req.body.formato;
+    const ajuste = req.body?.ajuste === undefined ? null : req.body.ajuste;
     if (!id || !titulo || titulo.length > 100 || !destinoUrl
         || (req.body?.imagen !== undefined && !imagen)
         || typeof activo !== 'boolean'
+        || (formato !== null && (typeof formato !== 'string' || !formatosValidos.has(formato)))
+        || (ajuste !== null && (typeof ajuste !== 'string' || !ajustesValidos.has(ajuste)))
         || !Number.isSafeInteger(orden) || orden < 0 || orden > 10_000) {
         res.status(400).json({ error: 'Revisa los datos del anuncio antes de guardar.' });
         return;
     }
     try {
         await asegurarTablaAnuncios();
-        const result = imagen
-            ? await db_1.pool.query(`UPDATE anuncios_publicitarios
-         SET titulo = $2, destino_url = $3, imagen_mime = $4, imagen_data = $5,
-             activo = $6, orden = $7, actualizado_en = CURRENT_TIMESTAMP
-         WHERE id = $1
-         RETURNING id, titulo, destino_url, imagen_mime, activo, orden, actualizado_en`, [id, titulo, destinoUrl, imagen.mime, imagen.data, activo, orden])
-            : await db_1.pool.query(`UPDATE anuncios_publicitarios
-         SET titulo = $2, destino_url = $3, activo = $4, orden = $5,
-             actualizado_en = CURRENT_TIMESTAMP
-         WHERE id = $1
-         RETURNING id, titulo, destino_url, imagen_mime, activo, orden, actualizado_en`, [id, titulo, destinoUrl, activo, orden]);
+        const result = await db_1.pool.query(`UPDATE anuncios_publicitarios
+       SET titulo = $2, destino_url = $3,
+           imagen_mime = COALESCE($4, imagen_mime), imagen_data = COALESCE($5, imagen_data),
+           activo = $6, orden = $7, formato = COALESCE($8, formato),
+           ajuste = COALESCE($9, ajuste), actualizado_en = CURRENT_TIMESTAMP
+       WHERE id = $1
+       RETURNING id, titulo, destino_url, imagen_mime, activo, orden, formato, ajuste, actualizado_en`, [id, titulo, destinoUrl, imagen?.mime ?? null, imagen?.data ?? null, activo, orden, formato, ajuste]);
         if (!result.rows[0]) {
             res.status(404).json({ error: 'No se encontró el anuncio.' });
             return;

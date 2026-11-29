@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus, Pencil, Plus, Trash2 } from 'lucide-react';
-import { convertirImagenAnuncio, type AnuncioPublicitario } from './advertising';
+import {
+  convertirImagenAnuncio,
+  proporcionAnuncio,
+  type AjusteAnuncio,
+  type AnuncioPublicitario,
+  type FormatoAnuncio
+} from './advertising';
 
 interface AdminAdvertisingPanelProps {
   apiBaseUrl: string;
@@ -35,6 +41,8 @@ export function AdminAdvertisingPanel({
   const [destinoUrl, setDestinoUrl] = useState('');
   const [orden, setOrden] = useState('0');
   const [activo, setActivo] = useState(true);
+  const [formato, setFormato] = useState<FormatoAnuncio>('banner');
+  const [ajuste, setAjuste] = useState<AjusteAnuncio>('cover');
   const [imagen, setImagen] = useState<File | null>(null);
   const [imagenPreview, setImagenPreview] = useState('');
   const inputImagenRef = useRef<HTMLInputElement>(null);
@@ -74,6 +82,8 @@ export function AdminAdvertisingPanel({
     setDestinoUrl('');
     setOrden('0');
     setActivo(true);
+    setFormato('banner');
+    setAjuste('cover');
     setImagen(null);
     setImagenPreview('');
     if (inputImagenRef.current) inputImagenRef.current.value = '';
@@ -87,6 +97,8 @@ export function AdminAdvertisingPanel({
     setDestinoUrl(anuncio.destinoUrl);
     setOrden(String(anuncio.orden));
     setActivo(anuncio.activo);
+    setFormato(anuncio.formato || 'banner');
+    setAjuste(anuncio.ajuste || 'cover');
     setImagen(null);
     setImagenPreview(`${apiBaseUrl}${anuncio.imagenUrl}`);
     setMensaje('');
@@ -106,6 +118,8 @@ export function AdminAdvertisingPanel({
         destinoUrl: destinoUrl.trim(),
         orden: Number(orden),
         activo,
+        formato,
+        ajuste,
         ...(imagenData ? { imagen: imagenData } : {})
       };
       const response = await authenticatedRequest(
@@ -173,6 +187,22 @@ export function AdminAdvertisingPanel({
           Orden de aparición
           <input type="number" min="0" max="10000" value={orden} onChange={event => setOrden(event.target.value)} className={campo} />
         </label>
+        <label className="space-y-1 text-[11px] font-bold">
+          Formato
+          <select value={formato} onChange={event => setFormato(event.target.value as FormatoAnuncio)} className={campo}>
+            <option value="square">Cuadrado (1:1, logo)</option>
+            <option value="card">Rectangular (4:3)</option>
+            <option value="banner">Banner (16:5)</option>
+          </select>
+        </label>
+        <label className="space-y-1 text-[11px] font-bold">
+          Ajuste de imagen
+          <select value={ajuste} onChange={event => setAjuste(event.target.value as AjusteAnuncio)} className={campo}>
+            <option value="cover">Escalar y recortar para llenar</option>
+            <option value="fill">Estirar para llenar</option>
+            <option value="contain">Mostrar la imagen completa</option>
+          </select>
+        </label>
         <label className="flex items-center gap-2 self-end rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold dark:border-slate-700">
           <input type="checkbox" checked={activo} onChange={event => setActivo(event.target.checked)} />
           Mostrar este anuncio
@@ -197,7 +227,14 @@ export function AdminAdvertisingPanel({
             className="block w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-orange-100 file:px-3 file:py-2 file:text-xs file:font-bold file:text-[#FF5722]"
           />
           <p className="text-[10px] text-slate-500">Formatos JPG, PNG o WebP. Se ajusta automáticamente a un máximo de 1400 × 700 px.</p>
-          {imagenPreview && <img src={imagenPreview} alt="Vista previa del banner" className="max-h-40 w-full rounded-xl border border-slate-200 bg-white object-contain dark:border-slate-700" />}
+          {imagenPreview && (
+            <div
+              className={`overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 ${formato === 'square' ? 'max-w-xs' : ''}`}
+              style={{ aspectRatio: proporcionAnuncio[formato] }}
+            >
+              <img src={imagenPreview} alt="Vista previa del banner" className="h-full w-full" style={{ objectFit: ajuste }} />
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2 md:col-span-2">
           <button type="submit" disabled={guardando} className="inline-flex items-center gap-2 rounded-xl bg-[#FF5722] px-4 py-2.5 text-xs font-black text-white disabled:opacity-50">
@@ -220,7 +257,11 @@ export function AdminAdvertisingPanel({
         ) : (
           anuncios.map(anuncio => (
             <article key={anuncio.id} className={`flex flex-col gap-3 rounded-xl border p-3 sm:flex-row sm:items-center ${darkMode ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-white'}`}>
-              <img src={`${apiBaseUrl}${anuncio.imagenUrl}`} alt="" className="h-20 w-full rounded-lg bg-white object-contain sm:w-40" loading="lazy" />
+              <div
+                className={`shrink-0 overflow-hidden rounded-lg bg-white ${anuncio.formato === 'square' ? 'h-20 w-20' : anuncio.formato === 'card' ? 'h-20 w-28' : 'h-20 w-40'}`}
+              >
+                <img src={`${apiBaseUrl}${anuncio.imagenUrl}`} alt="" className="h-full w-full" style={{ objectFit: anuncio.ajuste || 'cover' }} loading="lazy" />
+              </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-black">{anuncio.titulo} {!anuncio.activo && <span className="ml-1 text-amber-600">· Pausado</span>}</p>
                 <a href={anuncio.destinoUrl} target="_blank" rel="noopener noreferrer" className="mt-1 block truncate text-[10px] text-[#FF5722]">{anuncio.destinoUrl}</a>

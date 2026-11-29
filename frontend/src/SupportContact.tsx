@@ -72,9 +72,9 @@ export function SupportContact({
         type="button"
         onClick={abrirFormulario}
         aria-label="Contactar atención al cliente"
-        className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#FF5722] px-4 text-sm font-bold text-white shadow-sm transition hover:bg-[#e64a19]"
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-bold text-[#FF5722] transition hover:bg-orange-100 dark:border-orange-900 dark:bg-orange-950/30 dark:text-orange-300 dark:hover:bg-orange-950/60 sm:w-auto"
       >
-        <Headset size={19} />
+        <Headset size={17} />
         <span>Contactar atención al cliente</span>
       </button>
 

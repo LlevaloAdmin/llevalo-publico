@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
-import type { AnuncioPublicitario } from './advertising';
+import { proporcionAnuncio, type AnuncioPublicitario } from './advertising';
 
 interface AdvertisingCarouselProps {
   anuncios: AnuncioPublicitario[];
@@ -34,8 +34,21 @@ export function AdvertisingCarousel({ anuncios, imageBaseUrl, darkMode }: Advert
                 }}
                 aria-label={`Visitar ${anuncio.titulo}; se abre en una pestaña nueva`}
                 className="ad-banner-slide"
+                style={{
+                  aspectRatio: proporcionAnuncio[anuncio.formato || 'banner'],
+                  flexBasis: anuncio.formato === 'square'
+                    ? 'min(82vw, 320px)'
+                    : anuncio.formato === 'card'
+                      ? 'min(88vw, 420px)'
+                      : '100%'
+                }}
               >
-                <img src={imageUrl} alt={anuncio.titulo} loading="lazy" />
+                <img
+                  src={imageUrl}
+                  alt={anuncio.titulo}
+                  loading="lazy"
+                  style={{ objectFit: anuncio.ajuste || 'cover' }}
+                />
               </a>
             );
           })}

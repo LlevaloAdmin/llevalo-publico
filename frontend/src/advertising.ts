@@ -4,9 +4,20 @@ export interface AnuncioPublicitario {
   destinoUrl: string;
   activo: boolean;
   orden: number;
+  formato: FormatoAnuncio;
+  ajuste: AjusteAnuncio;
   actualizadoEn: string;
   imagenUrl: string;
 }
+
+export type FormatoAnuncio = 'square' | 'card' | 'banner';
+export type AjusteAnuncio = 'cover' | 'fill' | 'contain';
+
+export const proporcionAnuncio: Record<FormatoAnuncio, string> = {
+  square: '1 / 1',
+  card: '4 / 3',
+  banner: '16 / 5'
+};
 
 export const convertirImagenAnuncio = async (file: File): Promise<string> => {
   if (!file.type.startsWith('image/') || file.size > 15 * 1024 * 1024) {
