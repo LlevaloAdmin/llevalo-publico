@@ -568,7 +568,7 @@ function AdminAccordion({ title, darkMode, badge, defaultOpen = true, children }
 }
 
 export default function App() {
-  type Tab = 'home' | 'cliente' | 'repartidor' | 'perfil' | 'auth' | 'admin';
+  type Tab = 'home' | 'cliente' | 'repartidor' | 'perfil' | 'empresa' | 'auth' | 'admin';
   type SeccionAdmin = 'actividad' | 'solicitudes' | 'pedidos' | 'pagos' | 'tarifas' | 'archivos' | 'publicidad' | 'empresas' | 'campanas';
   type PreferenciaTema = 'system' | 'light' | 'dark';
   const accionCorreoInicial: AccionCorreo | null = (() => {
@@ -5278,6 +5278,15 @@ export default function App() {
                 </div>
               )}
 
+              {usuario.rol === 'cliente' && perfilEmpresa?.activo && (
+                <div className={`flex flex-col gap-3 border-b p-5 sm:flex-row sm:items-center sm:justify-between md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+                  <h3 className="text-sm font-black">Mi empresa</h3>
+                  <button type="button" onClick={() => navegarA('empresa')} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF5722] px-4 py-3 text-xs font-black text-white shadow-sm transition hover:bg-[#F4511E]">
+                    <Building2 size={16} /> Mi empresa
+                  </button>
+                </div>
+              )}
+
               {resumenCalificaciones && (
                 <section className={`border-b p-5 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`} aria-labelledby="rating-history-title">
                   <div className="mb-4">
@@ -5434,25 +5443,6 @@ export default function App() {
                       })}
                     </div>
                   </div>
-                  {usuario.rol === 'cliente' && (
-                    <>
-                      <CompanyAccountPanel
-                        apiBaseUrl={API_URL}
-                        darkMode={darkMode}
-                        perfil={perfilEmpresa}
-                        authenticatedRequest={authenticatedFetch}
-                        onProfileChanged={setPerfilEmpresa}
-                      />
-                      {perfilEmpresa?.activo && (
-                        <CompanyAdvertisingPanel
-                          apiBaseUrl={API_URL}
-                          darkMode={darkMode}
-                          authenticatedRequest={authenticatedFetch}
-                          onUpdated={() => void cargarAnunciosPublicos()}
-                        />
-                      )}
-                    </>
-                  )}
                 </div>
 
                 {usuario.rol === 'repartidor' && (
@@ -5493,6 +5483,35 @@ export default function App() {
                 </button>
               </div>
             </div>
+          </section>
+        )}
+
+        {activeTab === 'empresa' && usuario?.rol === 'cliente' && perfilEmpresa?.activo && (
+          <section className="mx-auto w-full max-w-4xl space-y-4 py-6 md:py-10">
+            <div className={`rounded-3xl border p-5 shadow-sm md:p-6 ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-orange-100 bg-white'}`}>
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#FF5722]/10 text-[#FF5722]">
+                  <Building2 size={20} />
+                </span>
+                <div>
+                  <h2 className={`text-xl font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Mi empresa</h2>
+                  <p className="mt-1 text-xs text-slate-500">{perfilEmpresa.nombre_empresa || 'Gestiona el perfil y los anuncios de tu local.'}</p>
+                </div>
+              </div>
+            </div>
+            <CompanyAccountPanel
+              apiBaseUrl={API_URL}
+              darkMode={darkMode}
+              perfil={perfilEmpresa}
+              authenticatedRequest={authenticatedFetch}
+              onProfileChanged={setPerfilEmpresa}
+            />
+            <CompanyAdvertisingPanel
+              apiBaseUrl={API_URL}
+              darkMode={darkMode}
+              authenticatedRequest={authenticatedFetch}
+              onUpdated={() => void cargarAnunciosPublicos()}
+            />
           </section>
         )}
 
