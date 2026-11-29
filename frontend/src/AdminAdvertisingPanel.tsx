@@ -103,7 +103,7 @@ function SelectorAnuncio<T extends string>({
   };
 
   return (
-    <div className="space-y-1">
+    <div className="min-w-0 space-y-1">
       <span id={`${selectorId}-label`} className="block text-[11px] font-bold">{titulo}</span>
       <button
         ref={triggerRef}
@@ -386,7 +386,7 @@ export function AdminAdvertisingPanel({
   const campo = `w-full rounded-xl border px-3 py-2.5 text-xs ${darkMode ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-900'}`;
 
   return (
-    <section className={`mx-auto w-full max-w-4xl space-y-4 rounded-2xl border p-4 ${fondo}`} aria-labelledby="admin-advertising-title">
+    <section className={`mx-auto min-w-0 w-full max-w-4xl space-y-4 rounded-2xl border p-4 ${fondo}`} aria-labelledby="admin-advertising-title">
       <div>
         <p className="text-[10px] font-black uppercase tracking-[0.16em] text-[#FF5722]">Promociones de aliados</p>
         <h2 id="admin-advertising-title" className="mt-1 text-base font-black">Banners de publicidad</h2>
@@ -395,16 +395,16 @@ export function AdminAdvertisingPanel({
       {error && <p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{error}</p>}
       {mensaje && <p role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">{mensaje}</p>}
 
-      <form onSubmit={event => void guardarAnuncio(event)} className={`grid gap-3 rounded-2xl border p-4 md:grid-cols-2 ${darkMode ? 'border-slate-800 bg-slate-900/60' : 'border-slate-100 bg-orange-50/40'}`}>
-        <label className="space-y-1 text-[11px] font-bold">
+      <form onSubmit={event => void guardarAnuncio(event)} className={`grid min-w-0 gap-3 rounded-2xl border p-4 md:grid-cols-2 ${darkMode ? 'border-slate-800 bg-slate-900/60' : 'border-slate-100 bg-orange-50/40'}`}>
+        <label className="min-w-0 space-y-1 text-[11px] font-bold">
           Nombre del aliado
           <input required maxLength={100} value={titulo} onChange={event => setTitulo(event.target.value)} placeholder="High Store" className={campo} />
         </label>
-        <label className="space-y-1 text-[11px] font-bold">
+        <label className="min-w-0 space-y-1 text-[11px] font-bold">
           Enlace al abrir el banner
           <input required type="url" pattern="https://.*" value={destinoUrl} onChange={event => setDestinoUrl(event.target.value)} placeholder="https://instagram.com/..." className={campo} />
         </label>
-        <label className="space-y-1 text-[11px] font-bold">
+        <label className="min-w-0 space-y-1 text-[11px] font-bold">
           Orden de aparición
           <input type="number" min="0" max="10000" value={orden} onChange={event => setOrden(event.target.value)} className={campo} />
         </label>
@@ -428,11 +428,11 @@ export function AdminAdvertisingPanel({
           imagePreview={imagenPreview}
           ajustePreview={ajuste}
         />
-        <label className="flex items-center gap-2 self-end rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold dark:border-slate-700">
+        <label className="flex min-w-0 items-center gap-2 self-end rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold dark:border-slate-700">
           <input type="checkbox" checked={activo} onChange={event => setActivo(event.target.checked)} />
           Mostrar este anuncio
         </label>
-        <div className="space-y-2 md:col-span-2">
+        <div className="min-w-0 space-y-2 md:col-span-2">
           <label className="block text-[11px] font-bold" htmlFor="admin-advertising-image">Imagen del banner</label>
           <input
             ref={inputImagenRef}
@@ -449,7 +449,7 @@ export function AdminAdvertisingPanel({
                 : ''));
               setError('');
             }}
-            className="block w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-orange-100 file:px-3 file:py-2 file:text-xs file:font-bold file:text-[#FF5722]"
+            className="block w-full min-w-0 max-w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-orange-100 file:px-3 file:py-2 file:text-xs file:font-bold file:text-[#FF5722]"
           />
           <p className="text-[10px] text-slate-500">Formatos JPG, PNG o WebP. Se ajusta automáticamente a un máximo de 1400 × 700 px.</p>
           {imagenPreview && (
@@ -461,7 +461,7 @@ export function AdminAdvertisingPanel({
             </div>
           )}
         </div>
-        <div className="flex flex-wrap gap-2 md:col-span-2">
+        <div className="flex min-w-0 flex-wrap gap-2 md:col-span-2">
           <button type="submit" disabled={guardando} className="inline-flex items-center gap-2 rounded-xl bg-[#FF5722] px-4 py-2.5 text-xs font-black text-white disabled:opacity-50">
             {editandoId ? <Pencil size={14} /> : <Plus size={14} />}
             {guardando ? 'Guardando…' : editandoId ? 'Guardar cambios' : 'Agregar banner'}

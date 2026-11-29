@@ -2877,8 +2877,12 @@ export default function App() {
       setErrorAuth('Completa todos los requisitos de seguridad de la contraseña.');
       return;
     }
-    if (esRegistro && !/^\d{5,10}$/.test(cedulaNumero.trim())) {
-      setErrorAuth('Ingresa una cédula válida de 5 a 10 dígitos.');
+    if (esRegistro && !/^0\d{10}$/.test(telefono.trim())) {
+      setErrorAuth('Ingresa un teléfono venezolano de 11 dígitos, comenzando con 0.');
+      return;
+    }
+    if (esRegistro && !/^\d{5,8}$/.test(cedulaNumero.trim())) {
+      setErrorAuth('Ingresa una cédula de 5 a 8 dígitos.');
       return;
     }
     if (esPostulacion && (errorPlaca || !placaVehiculo.trim())) {
@@ -4297,7 +4301,7 @@ export default function App() {
                     </div>
                     <div>
                       <label className={`text-xs font-bold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>Teléfono</label>
-                      <input type="text" required value={telefono} onChange={e => setTelefono(e.target.value)} placeholder="Ej. 04121234567" className={`w-full border rounded-xl px-4 py-2 text-sm mt-1 ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-200'}`} />
+                      <input type="tel" required inputMode="numeric" pattern="0[0-9]{10}" minLength={11} maxLength={11} autoComplete="tel-national" value={telefono} onChange={e => setTelefono(e.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="Ej. 04121234567" className={`w-full border rounded-xl px-4 py-2 text-sm mt-1 ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-200'}`} />
                       <p className="mt-1 text-[10px] text-slate-500">El teléfono se guardará como no verificado; por ahora no enviamos SMS.</p>
                     </div>
                     <div>
@@ -4312,7 +4316,7 @@ export default function App() {
                           <option value="V">V</option>
                           <option value="E">E</option>
                         </select>
-                        <input type="text" required inputMode="numeric" minLength={5} value={cedulaNumero} onChange={e => setCedulaNumero(e.target.value.replace(/\D/g, ''))} placeholder="28123456" maxLength={10} className={`w-full border rounded-r-xl px-4 py-2 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-200'}`} />
+                        <input type="text" required inputMode="numeric" pattern="[0-9]{5,8}" minLength={5} value={cedulaNumero} onChange={e => setCedulaNumero(e.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="28123456" maxLength={8} className={`w-full border rounded-r-xl px-4 py-2 text-sm ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-200'}`} />
                       </div>
                     </div>
                     {authRoleSelection === 'repartidor' && (

@@ -169,9 +169,6 @@ const usuarioPublico = (user) => ({
     telefono_verificado: user.telefono_verificado === true
 });
 const correoValido = (email) => typeof email === 'string' && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-const telefonoValido = (telefono) => typeof telefono === 'string' && /^[+0-9()\-\s]{7,30}$/.test(telefono.trim())
-    && telefono.replace(/\D/g, '').length >= 7 && telefono.replace(/\D/g, '').length <= 15;
-const cedulaValida = (cedula) => typeof cedula === 'string' && /^[VE]-\d{5,10}$/i.test(cedula.trim());
 const telefonoNormalizadoSql = (column) => {
     const digits = `regexp_replace(COALESCE(${column}, ''), '[^0-9]', '', 'g')`;
     const internationalDigits = `CASE WHEN left(${digits}, 2) = '00' THEN substring(${digits} from 3) ELSE ${digits} END`;
@@ -227,7 +224,8 @@ const validarDominioCorreo = async (email) => {
 router.post('/register', rateLimits_1.emisionCorreoRateLimit, async (req, res) => {
     const { nombre, email, telefono, cedula, password } = req.body ?? {};
     if (typeof nombre !== 'string' || !nombre.trim() || nombre.trim().length > 120
-        || !correoValido(email) || !telefonoValido(telefono) || !cedulaValida(cedula) || !contrasenaValida(password)
+        || !correoValido(email) || !(0, registrationIdentity_1.validarTelefonoRegistro)(telefono)
+        || !(0, registrationIdentity_1.validarCedulaRegistro)(cedula) || !contrasenaValida(password)
         || (req.body?.rol !== undefined && req.body.rol !== 'cliente')) {
         return res.status(400).json({ error: 'Revisa el nombre, correo, teléfono, cédula y contraseña. El registro directo es solo para clientes.' });
     }
@@ -300,8 +298,8 @@ router.post('/register', rateLimits_1.emisionCorreoRateLimit, async (req, res) =
 router.post('/driver-applications', rateLimits_1.emisionCorreoRateLimit, async (req, res) => {
     const { nombre, email, telefono, cedula, vehiculo, placa } = req.body ?? {};
     if (typeof nombre !== 'string' || !nombre.trim() || nombre.trim().length > 120
-        || !correoValido(email) || !telefonoValido(telefono)
-        || !cedulaValida(cedula)
+        || !correoValido(email) || !(0, registrationIdentity_1.validarTelefonoRegistro)(telefono)
+        || !(0, registrationIdentity_1.validarCedulaRegistro)(cedula)
         || typeof vehiculo !== 'string' || !vehiculo.trim() || vehiculo.trim().length > 100
         || typeof placa !== 'string' || !/^[A-Z0-9]{3}-?[A-Z0-9]{3,4}$/i.test(placa.trim())) {
         return res.status(400).json({ error: 'Revisa tus datos, cédula, vehículo y placa.' });

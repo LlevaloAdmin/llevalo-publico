@@ -9,3 +9,9 @@ export const normalizarTelefonoRegistro = (telefono: string): string => {
 
 export const normalizarCedulaRegistro = (cedula: string): string =>
   cedula.toUpperCase().replace(/[^VE0-9]/g, '');
+
+export const validarTelefonoRegistro = (telefono: unknown): telefono is string =>
+  typeof telefono === 'string' && /^0\d{10}$/.test(telefono.trim());
+
+export const validarCedulaRegistro = (cedula: unknown): cedula is string =>
+  typeof cedula === 'string' && /^[VE]-\d{5,8}$/i.test(cedula.trim());

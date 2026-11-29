@@ -12,7 +12,12 @@ import { asegurarTablasCampanas } from '../utils/campaigns';
 import { revocarSesionAutenticada, guardarSesionAutenticada } from '../utils/authSessions';
 import { JWT_AUDIENCE, JWT_ISSUER } from '../utils/authToken';
 import { enviarAvisoRechazoPostulacion, enviarInvitacionRepartidor, enviarVerificacionCorreo } from '../utils/email';
-import { normalizarCedulaRegistro, normalizarTelefonoRegistro } from '../utils/registrationIdentity';
+import {
+  normalizarCedulaRegistro,
+  normalizarTelefonoRegistro,
+  validarCedulaRegistro,
+  validarTelefonoRegistro
+} from '../utils/registrationIdentity';
 import {
   crearCodigoVerificacion,
   crearTokenSeguro,
@@ -218,13 +223,6 @@ const usuarioPublico = (user: UsuarioFila) => ({
 const correoValido = (email: unknown): email is string =>
   typeof email === 'string' && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
-const telefonoValido = (telefono: unknown): telefono is string =>
-  typeof telefono === 'string' && /^[+0-9()\-\s]{7,30}$/.test(telefono.trim())
-  && telefono.replace(/\D/g, '').length >= 7 && telefono.replace(/\D/g, '').length <= 15;
-
-const cedulaValida = (cedula: unknown): cedula is string =>
-  typeof cedula === 'string' && /^[VE]-\d{5,10}$/i.test(cedula.trim());
-
 const telefonoNormalizadoSql = (column: string) => {
   const digits = `regexp_replace(COALESCE(${column}, ''), '[^0-9]', '', 'g')`;
   const internationalDigits = `CASE WHEN left(${digits}, 2) = '00' THEN substring(${digits} from 3) ELSE ${digits} END`;
@@ -303,7 +301,8 @@ const validarDominioCorreo = async (email: string): Promise<boolean> => {
 router.post('/register', emisionCorreoRateLimit, async (req: Request, res: Response): Promise<any> => {
   const { nombre, email, telefono, cedula, password } = req.body ?? {};
   if (typeof nombre !== 'string' || !nombre.trim() || nombre.trim().length > 120
-    || !correoValido(email) || !telefonoValido(telefono) || !cedulaValida(cedula) || !contrasenaValida(password)
+    || !correoValido(email) || !validarTelefonoRegistro(telefono)
+    || !validarCedulaRegistro(cedula) || !contrasenaValida(password)
     || (req.body?.rol !== undefined && req.body.rol !== 'cliente')) {
     return res.status(400).json({ error: 'Revisa el nombre, correo, teléfono, cédula y contraseña. El registro directo es solo para clientes.' });
   }
@@ -381,8 +380,8 @@ router.post('/register', emisionCorreoRateLimit, async (req: Request, res: Respo
 router.post('/driver-applications', emisionCorreoRateLimit, async (req: Request, res: Response): Promise<any> => {
   const { nombre, email, telefono, cedula, vehiculo, placa } = req.body ?? {};
   if (typeof nombre !== 'string' || !nombre.trim() || nombre.trim().length > 120
-    || !correoValido(email) || !telefonoValido(telefono)
-    || !cedulaValida(cedula)
+    || !correoValido(email) || !validarTelefonoRegistro(telefono)
+    || !validarCedulaRegistro(cedula)
     || typeof vehiculo !== 'string' || !vehiculo.trim() || vehiculo.trim().length > 100
     || typeof placa !== 'string' || !/^[A-Z0-9]{3}-?[A-Z0-9]{3,4}$/i.test(placa.trim())) {
     return res.status(400).json({ error: 'Revisa tus datos, cédula, vehículo y placa.' });
