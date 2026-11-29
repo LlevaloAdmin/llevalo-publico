@@ -1006,7 +1006,7 @@ export default function App() {
       if (!Capacitor.isNativePlatform()) return;
       try {
         await StatusBar.setOverlaysWebView({ overlay: true });
-        await StatusBar.setStyle({ style: darkMode ? Style.Light : Style.Dark });
+        await StatusBar.setStyle({ style: darkMode ? Style.Dark : Style.Light });
         await StatusBar.hide();
       } catch (error) {
         console.error('No se pudo ocultar la barra de estado:', error);

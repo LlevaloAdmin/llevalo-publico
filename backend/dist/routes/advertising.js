@@ -101,6 +101,7 @@ router.get('/:id/imagen', async (req, res) => {
         }
         res.setHeader('Content-Type', result.rows[0].imagen_mime);
         res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.send(result.rows[0].imagen_data);
     }
