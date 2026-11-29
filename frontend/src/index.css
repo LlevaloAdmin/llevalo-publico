@@ -744,20 +744,51 @@ body {
 
 .ad-banner-carousel {
   position: relative;
+  container-type: inline-size;
+  --ad-slide-height: min(220px, 31.25vw);
   gap: 0.75rem;
   padding: 0;
   border: 1px solid rgb(148 163 184 / 18%);
   scrollbar-width: none;
 }
 
+@supports (width: 1cqw) {
+  .ad-banner-carousel {
+    --ad-slide-height: min(220px, 31.25cqw);
+  }
+}
+
 .ad-banner-carousel > .ad-banner-slide {
   min-width: 0;
   flex: 0 0 100%;
   overflow: hidden;
+  height: var(--ad-slide-height);
   aspect-ratio: 16 / 5;
   max-height: 220px;
   border-radius: 1rem;
   scroll-snap-align: start;
+}
+
+.ad-banner-carousel > .ad-banner-slide[data-formato='square'] {
+  width: min(220px, 31.25vw);
+  flex-basis: min(220px, 31.25vw);
+}
+
+.ad-banner-carousel > .ad-banner-slide[data-formato='card'] {
+  width: min(293.333px, 41.6667vw);
+  flex-basis: min(293.333px, 41.6667vw);
+}
+
+@supports (width: 1cqw) {
+  .ad-banner-carousel > .ad-banner-slide[data-formato='square'] {
+    width: min(220px, 31.25cqw);
+    flex-basis: min(220px, 31.25cqw);
+  }
+
+  .ad-banner-carousel > .ad-banner-slide[data-formato='card'] {
+    width: min(293.333px, 41.6667cqw);
+    flex-basis: min(293.333px, 41.6667cqw);
+  }
 }
 
 .ad-banner-slide img {
