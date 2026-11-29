@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { pool } from '../db';
 import { adminActionRateLimit } from '../middleware/rateLimits';
-import { requireAdmin, requireRole } from '../middleware/auth';
+import { requireAdmin, requireAuth, requireRole } from '../middleware/auth';
 import { calcularDescuentoCampana, asegurarTablasCampanas, type CampaignRow } from '../utils/campaigns';
 import { puntoEnSanDiego } from '../utils/business';
 import { tablasPedidosListas } from './pedidos';
@@ -102,7 +102,7 @@ const parseCampaignInput = (body: Record<string, unknown>) => {
   };
 };
 
-router.get('/admin', requireAdmin, async (_req: Request, res: Response): Promise<void> => {
+router.get('/admin', requireAuth, requireAdmin, async (_req: Request, res: Response): Promise<void> => {
   try {
     await tablasPedidosListas;
     await asegurarTablasCampanas();
@@ -116,7 +116,7 @@ router.get('/admin', requireAdmin, async (_req: Request, res: Response): Promise
   }
 });
 
-router.get('/activas', requireRole('cliente'), async (req: Request, res: Response): Promise<void> => {
+router.get('/activas', requireAuth, requireRole('cliente'), async (req: Request, res: Response): Promise<void> => {
   const usuarioId = req.authUser?.id;
   if (!usuarioId) {
     res.status(401).json({ error: 'Sesión inválida.' });
@@ -227,7 +227,7 @@ router.get('/:id/banner', async (req: Request, res: Response): Promise<void> => 
   }
 });
 
-router.post('/admin', requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
+router.post('/admin', requireAuth, requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
   const campaign = parseCampaignInput(req.body ?? {});
   if (!campaign) {
     res.status(400).json({ error: 'Revisa el título, beneficio, audiencia, usos, presupuesto y banner de la campaña.' });
@@ -259,7 +259,7 @@ router.post('/admin', requireAdmin, adminActionRateLimit, async (req: Request, r
   }
 });
 
-router.put('/admin/:id/estado', requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
+router.put('/admin/:id/estado', requireAuth, requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
   const id = idFromParam(req.params.id);
   const activa = req.body?.activa;
   if (!id || typeof activa !== 'boolean') {
@@ -295,7 +295,7 @@ router.put('/admin/:id/estado', requireAdmin, adminActionRateLimit, async (req: 
   }
 });
 
-router.put('/admin/:id/reglas', requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
+router.put('/admin/:id/reglas', requireAuth, requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
   const id = idFromParam(req.params.id);
   const titulo = typeof req.body?.titulo === 'string' ? req.body.titulo.trim() : '';
   const descripcion = typeof req.body?.descripcion === 'string' ? req.body.descripcion.trim() : '';
@@ -344,7 +344,7 @@ router.put('/admin/:id/reglas', requireAdmin, adminActionRateLimit, async (req: 
   }
 });
 
-router.post('/admin/:id/presupuesto', requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
+router.post('/admin/:id/presupuesto', requireAuth, requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
   const id = idFromParam(req.params.id);
   const monto = Number(req.body?.monto);
   if (!id || !Number.isFinite(monto) || monto <= 0 || monto > 10_000_000) {

@@ -5,6 +5,7 @@ import { requireAdmin, requireAuth, requireRole } from '../middleware/auth';
 import { asegurarTablasEmpresa, puntoEnSanDiego, type BusinessProfile } from '../utils/business';
 
 const router = Router();
+router.use(requireAuth);
 
 const obtenerId = (value: string | string[] | undefined): number | null => {
   if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
