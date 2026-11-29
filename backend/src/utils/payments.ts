@@ -7,7 +7,7 @@ export const estadoPagoAlCancelar = (metodoPago: string, estadoPago: string): st
 };
 
 export const referenciaPagoValida = (referencia: unknown): referencia is string =>
-  typeof referencia === 'string' && /^\d{1,100}$/.test(referencia);
+  typeof referencia === 'string' && /^\d{1,10}$/.test(referencia);
 
 export const solicitudExpirada = (
   publicadoEn: Date | string | null,

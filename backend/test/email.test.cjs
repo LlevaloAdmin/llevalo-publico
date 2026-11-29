@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const axios = require('axios');
-const { enviarVerificacionCorreo } = require('../dist/utils/email');
+const { enviarVerificacionCorreo, enviarMensajeAtencion } = require('../dist/utils/email');
 
 const guardarVariable = (nombre) => ({
   existe: Object.prototype.hasOwnProperty.call(process.env, nombre),
@@ -24,7 +24,7 @@ test('envía el código al relay de Apps Script y detecta errores del relay', as
   process.env.GMAIL_RELAY_SECRET = 'test-relay-secret';
   axios.post = async (url, payload, config) => {
     llamadas.push({ url, payload, config });
-    return { data: { ok: llamadas.length === 1, error: 'Límite diario alcanzado.' } };
+    return { data: { ok: llamadas.length < 3, error: 'Límite diario alcanzado.' } };
   };
 
   try {
@@ -34,6 +34,11 @@ test('envía el código al relay de Apps Script y detecta errores del relay', as
     assert.equal(llamadas[0].payload.to, 'cliente@example.com');
     assert.match(llamadas[0].payload.text, /123456/);
     assert.equal(llamadas[0].config.timeout, 20_000);
+
+    await enviarMensajeAtencion('Ana', 'ana@example.com', 'Necesito ayuda con mi pedido.');
+    assert.equal(llamadas[1].payload.to, 'llevalo.atencion@gmail.com');
+    assert.match(llamadas[1].payload.text, /ana@example\.com/);
+    assert.match(llamadas[1].payload.text, /Necesito ayuda con mi pedido/);
 
     await assert.rejects(
       enviarVerificacionCorreo('cliente@example.com', '654321'),

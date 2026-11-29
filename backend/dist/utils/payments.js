@@ -10,7 +10,7 @@ const estadoPagoAlCancelar = (metodoPago, estadoPago) => {
     return estadoPago;
 };
 exports.estadoPagoAlCancelar = estadoPagoAlCancelar;
-const referenciaPagoValida = (referencia) => typeof referencia === 'string' && /^\d{1,100}$/.test(referencia);
+const referenciaPagoValida = (referencia) => typeof referencia === 'string' && /^\d{1,10}$/.test(referencia);
 exports.referenciaPagoValida = referenciaPagoValida;
 const solicitudExpirada = (publicadoEn, ahora = Date.now()) => {
     const timestamp = publicadoEn instanceof Date
