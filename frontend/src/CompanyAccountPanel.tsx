@@ -92,8 +92,9 @@ export function CompanyAccountPanel({
     setSugerencias([]);
     try {
       const place = sugerencia.prediction.toPlace();
-      await place.fetchFields({ fields: ['formattedAddress', 'location'] });
+      await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location'] });
       if (!place.location) throw new Error('No se pudo determinar el punto exacto del establecimiento.');
+      if (!nombreEmpresa.trim() && place.displayName) setNombreEmpresa(place.displayName);
       setDireccion(place.formattedAddress || sugerencia.etiqueta);
       setLat(place.location.lat());
       setLon(place.location.lng());
@@ -129,19 +130,27 @@ export function CompanyAccountPanel({
           { enableHighAccuracy: true, maximumAge: 10_000, timeout: 15_000 }
         );
       });
-      const { geocoding } = await loadGoogleMaps();
-      const response = await new geocoding.Geocoder().geocode({
-        location,
-        language: 'es',
-        region: 'VE'
-      });
-      const address = response.results.find(result =>
-        result.formatted_address?.trim() && !result.types.includes('plus_code')
-      )?.formatted_address?.trim();
-      if (!address) throw new Error('Google Maps no encontró una dirección para tu ubicación. Intenta buscarla manualmente.');
-      setDireccion(address);
       setLat(location.lat);
       setLon(location.lng);
+      try {
+        const { geocoding } = await loadGoogleMaps();
+        const response = await new geocoding.Geocoder().geocode({
+          location,
+          language: 'es',
+          region: 'VE'
+        });
+        const address = response.results.find(result =>
+          result.formatted_address?.trim() && !result.types.includes('plus_code')
+        )?.formatted_address?.trim();
+        if (!address) throw new Error('Google Maps no encontró una dirección para tu ubicación.');
+        setDireccion(address);
+      } catch (geocodingError) {
+        console.error('No se pudo convertir la ubicación GPS en una dirección:', geocodingError);
+        setDireccion(`Ubicación GPS: ${location.lat.toFixed(6)}, ${location.lng.toFixed(6)}`);
+        setMensaje(
+          `Se guardaron las coordenadas GPS. No se pudo obtener una dirección: ${mensajeErrorGoogleMaps(geocodingError, 'Geocoding')}`
+        );
+      }
     } catch (requestError) {
       console.error('No se pudo completar la ubicación actual de la empresa:', requestError);
       setError(requestError instanceof Error
@@ -230,6 +239,9 @@ export function CompanyAccountPanel({
               </div>
             )}
           </div>
+          <span className="mt-1 block text-[10px] font-normal text-slate-500">
+            Escribe el nombre del negocio o una dirección y selecciona una sugerencia para fijar su ubicación exacta.
+          </span>
           {buscando && <span className="mt-1 block text-[10px] text-slate-500">Buscando ubicación…</span>}
           {lat !== null && lon !== null && <span className="mt-1 block text-[10px] font-semibold text-emerald-600">Ubicación exacta seleccionada</span>}
         </label>
