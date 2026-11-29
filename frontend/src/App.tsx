@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, Bike, MapPin, ArrowLeft, ArrowRight, Camera, ImagePlus, Mic, MicOff, User, Eye, EyeOff, Clock, Send, Power, Star, Sun, Moon, Monitor, DollarSign, XCircle, Navigation, CheckCircle2, Circle, Package, ShoppingBag, CarFront, LogOut, Users, UserRound, ChevronDown, Bell, BellOff } from 'lucide-react';
+import { Activity, Bike, MapPin, ArrowLeft, ArrowRight, Camera, ImagePlus, Mic, MicOff, User, Eye, EyeOff, Clock, Send, Power, Star, Sun, Moon, Monitor, DollarSign, XCircle, Navigation, CheckCircle2, Circle, Package, ShoppingBag, CarFront, LogOut, Users, UserRound, ChevronDown, Bell, BellOff, Building2 } from 'lucide-react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
@@ -12,6 +12,10 @@ import { parseGoogleMapsLocationInput } from './googleMapsLink';
 import { AdvertisingCarousel } from './AdvertisingCarousel';
 import type { AnuncioPublicitario } from './advertising';
 import { AdminAdvertisingPanel } from './AdminAdvertisingPanel';
+import { CompanyAccountPanel } from './CompanyAccountPanel';
+import { CompanyAdvertisingPanel } from './CompanyAdvertisingPanel';
+import { BusinessAdminPanel } from './BusinessAdminPanel';
+import { CampaignAdminPanel } from './CampaignAdminPanel';
 import { SupportContact } from './SupportContact';
 import {
   clearAllDriverNotifications,
@@ -34,6 +38,7 @@ interface PedidoReal {
   cliente_email?: string;
   cliente_cedula?: string;
   cliente_foto?: string;
+  empresa_nombre?: string | null;
   repartidor_id?: number;
   repartidor_nombre?: string;
   repartidor_vehiculo?: string;
@@ -52,7 +57,7 @@ interface PedidoReal {
   distancia_km: number;
   tiempo_min: number;
   tarifa: string;
-  metodo_pago?: 'pago_movil' | 'efectivo' | 'saldo_corporativo' | 'no_aplica';
+  metodo_pago?: 'pago_movil' | 'binance' | 'campana' | 'efectivo' | 'saldo_corporativo' | 'no_aplica';
   estado_pago?: 'no_aplica' | 'pendiente' | 'pagado' | 'rechazado' | 'reembolsado' | 'reembolso_pendiente';
   referencia_pago?: string | null;
   creado_en?: string;
@@ -88,6 +93,8 @@ const etiquetaTipoServicio = (tipo: string) => {
 
 const etiquetaMetodoPago = (metodo?: string) => {
   if (metodo === 'pago_movil') return 'Pago Móvil';
+  if (metodo === 'binance') return 'Binance Pay';
+  if (metodo === 'campana') return 'Promoción Llévalo';
   if (metodo === 'efectivo') return 'Efectivo';
   if (metodo === 'saldo_corporativo') return 'Saldo anterior (pedido histórico)';
   return 'Sin método de pago';
@@ -343,15 +350,46 @@ type RegistroPendiente = {
   mensaje: string;
 };
 
-type MetodoPagoViaje = 'pago_movil';
+type MetodoPagoViaje = 'pago_movil' | 'binance';
 
 interface ConfiguracionPago {
+  metodos?: Record<string, boolean>;
   pagoMovil: {
     banco: string;
     telefono: string;
     cedula: string;
     titular: string;
   };
+  binance: {
+    payId: string;
+    email: string;
+    qrUrl: string;
+  };
+}
+
+interface PerfilEmpresa {
+  usuario_id: number;
+  nombre_empresa: string;
+  direccion: string;
+  lat: number | null;
+  lon: number | null;
+  indicaciones: string;
+  activo: boolean;
+}
+
+interface CampanaDisponible {
+  id: number;
+  titulo: string;
+  descripcion: string;
+  beneficio: 'free_service' | 'fixed_discount' | 'percentage_discount' | 'banner';
+  audiencia: 'all' | 'customers' | 'businesses';
+  servicio: 'all' | 'envios' | 'viajes';
+  descuento: number;
+  descuentoMaximo: number;
+  usosPorCuenta: number;
+  usosRestantes: number;
+  presupuestoDisponible: number;
+  requiereSanDiego: boolean;
 }
 
 interface HistorialPagoAdmin {
@@ -531,7 +569,7 @@ function AdminAccordion({ title, darkMode, badge, defaultOpen = true, children }
 
 export default function App() {
   type Tab = 'home' | 'cliente' | 'repartidor' | 'perfil' | 'auth' | 'admin';
-  type SeccionAdmin = 'actividad' | 'solicitudes' | 'pedidos' | 'pagos' | 'tarifas' | 'archivos' | 'publicidad';
+  type SeccionAdmin = 'actividad' | 'solicitudes' | 'pedidos' | 'pagos' | 'tarifas' | 'archivos' | 'publicidad' | 'empresas' | 'campanas';
   type PreferenciaTema = 'system' | 'light' | 'dark';
   const accionCorreoInicial: AccionCorreo | null = (() => {
     if (typeof window === 'undefined') return null;
@@ -629,6 +667,7 @@ export default function App() {
   const [intentoAvisosAdmin, setIntentoAvisosAdmin] = useState(0);
   const [pagoNotificadoId, setPagoNotificadoId] = useState<number | null>(null);
   const pagoAdminNotificacionPendienteRef = useRef<number | null>(null);
+  const publicidadAdminNotificacionPendienteRef = useRef(false);
   const [pedidosCargadosUsuarioId, setPedidosCargadosUsuarioId] = useState<number | null>(null);
   const snapshotAvisosRepartidorRef = useRef<{
     userId: number;
@@ -720,6 +759,8 @@ export default function App() {
   const [errorTarifas, setErrorTarifas] = useState('');
   const [anunciosPublicos, setAnunciosPublicos] = useState<AnuncioPublicitario[]>([]);
   const [errorAnunciosPublicos, setErrorAnunciosPublicos] = useState('');
+  const [campanasDisponibles, setCampanasDisponibles] = useState<CampanaDisponible[]>([]);
+  const [campanaSeleccionada, setCampanaSeleccionada] = useState<number | null>(null);
   const [seccionAdmin, setSeccionAdmin] = useState<SeccionAdmin>('actividad');
   const [modoBusquedaAdmin, setModoBusquedaAdmin] = useState<ModoBusquedaAdmin>('codigo');
   const [busquedaAdmin, setBusquedaAdmin] = useState('');
@@ -754,6 +795,19 @@ export default function App() {
   const tarifaEnBolivares = tasasCambio
     ? formatoMoneda(convertirDolares(tarifaUsd, tasasCambio))
     : null;
+  const campanaAplicada = campanasDisponibles.find(campana => campana.id === campanaSeleccionada);
+  const descuentoCampanaEstimado = (() => {
+    if (!campanaAplicada) return 0;
+    if (campanaAplicada.beneficio === 'free_service') return Math.min(tarifaUsd, campanaAplicada.descuentoMaximo);
+    if (campanaAplicada.beneficio === 'fixed_discount') return Math.min(tarifaUsd, campanaAplicada.descuento);
+    if (campanaAplicada.beneficio === 'percentage_discount') return Math.min(tarifaUsd, tarifaUsd * campanaAplicada.descuento / 100);
+    return 0;
+  })();
+  const totalConCampanaUsd = Math.max(0, Number((tarifaUsd - descuentoCampanaEstimado).toFixed(2)));
+  const totalConCampanaBs = tasasCambio
+    ? formatoMoneda(convertirDolares(totalConCampanaUsd, tasasCambio))
+    : null;
+  const campanaCubreTotal = Boolean(campanaAplicada && descuentoCampanaEstimado > 0 && totalConCampanaUsd === 0);
   const mostrarMontoPedido = (monto: string | number) => {
     const montoUsd = Number(monto);
     if (!Number.isFinite(montoUsd)) return 'Monto no disponible';
@@ -789,6 +843,8 @@ export default function App() {
   const pedidoChatAdjuntoRef = useRef<number | null>(null);
   const urlsAdjuntosChatRef = useRef(new Map<number, string>());
   const [metodoPagoViaje, setMetodoPagoViaje] = useState<MetodoPagoViaje>('pago_movil');
+  const [perfilEmpresa, setPerfilEmpresa] = useState<PerfilEmpresa | null>(null);
+  const [ubicacionEmpresaSolicitud, setUbicacionEmpresaSolicitud] = useState<'origen' | 'destino' | null>(null);
   const [referenciaPago, setReferenciaPago] = useState('');
   const [configuracionPago, setConfiguracionPago] = useState<ConfiguracionPago | null>(null);
   const [cargandoConfiguracionPago, setCargandoConfiguracionPago] = useState(false);
@@ -803,17 +859,49 @@ export default function App() {
   const [errorAdmin, setErrorAdmin] = useState('');
   const [mensajeAdmin, setMensajeAdmin] = useState('');
   const [configPagoAdmin, setConfigPagoAdmin] = useState({ banco: '', telefono: '', cedula: '', titular: '' });
+  const [configBinanceAdmin, setConfigBinanceAdmin] = useState({ payId: '', email: '', qrUrl: '' });
   const [horaActual, setHoraActual] = useState(horaInicial);
   const usuarioId = usuario?.id;
   const anunciosApiEndpoint = `${API_URL}/api/anuncios`;
 
+  useEffect(() => {
+    if (!usuario || usuario.rol !== 'cliente') {
+      setPerfilEmpresa(null);
+      setUbicacionEmpresaSolicitud(null);
+      return;
+    }
+    let vigente = true;
+    authenticatedFetch(`${API_URL}/api/empresa/me`)
+      .then(async response => {
+        if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo cargar el perfil empresarial'));
+        const data: { perfil: PerfilEmpresa | null } = await response.json();
+        if (vigente) setPerfilEmpresa(data.perfil);
+      })
+      .catch(error => {
+        console.error('No se pudo cargar el perfil empresarial:', error);
+        if (vigente) setPerfilEmpresa(null);
+      });
+    return () => { vigente = false; };
+  }, [usuario?.id, usuario?.rol]);
+
   const cargarAnunciosPublicos = useCallback(async () => {
     try {
-      const response = await fetch(anunciosApiEndpoint);
-      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudieron cargar los banners'));
-      const data: { anuncios?: unknown } = await response.json();
-      if (!Array.isArray(data.anuncios)) throw new Error('La respuesta de anuncios no es válida.');
-      setAnunciosPublicos(data.anuncios as AnuncioPublicitario[]);
+      const [adsResponse, campaignsResponse] = await Promise.all([
+        fetch(anunciosApiEndpoint),
+        fetch(`${API_URL}/api/campanas/banners`)
+      ]);
+      if (!adsResponse.ok) throw new Error(await mensajeErrorApi(adsResponse, 'No se pudieron cargar los banners'));
+      if (!campaignsResponse.ok) throw new Error(await mensajeErrorApi(campaignsResponse, 'No se pudieron cargar los banners de campaña'));
+      const [adsData, campaignsData]: [
+        { anuncios?: unknown },
+        { anuncios?: unknown }
+      ] = await Promise.all([adsResponse.json(), campaignsResponse.json()]);
+      if (!Array.isArray(adsData.anuncios) || !Array.isArray(campaignsData.anuncios)) {
+        throw new Error('La respuesta de anuncios no es válida.');
+      }
+      const campaignBanners = (campaignsData.anuncios as AnuncioPublicitario[])
+        .map(anuncio => ({ ...anuncio, id: -Math.abs(anuncio.id) }));
+      setAnunciosPublicos([...(adsData.anuncios as AnuncioPublicitario[]), ...campaignBanners]);
       setErrorAnunciosPublicos('');
     } catch (error) {
       console.error('No se pudieron cargar los anuncios de aliados:', error);
@@ -1541,12 +1629,32 @@ export default function App() {
       if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo cargar la información de pago'));
       const data: ConfiguracionPago = await response.json();
       setConfiguracionPago(data);
+      if (!data.metodos?.[metodoPagoViaje]) {
+        const metodoActivo = (['pago_movil', 'binance'] as const).find(metodo => data.metodos?.[metodo]);
+        if (metodoActivo) setMetodoPagoViaje(metodoActivo);
+      }
     } catch (error) {
       setErrorPago(error instanceof Error ? error.message : 'No se pudo cargar la información de pago.');
     } finally {
       setCargandoConfiguracionPago(false);
     }
-  }, [usuario?.id]);
+  }, [usuario?.id, metodoPagoViaje]);
+
+  const cargarCampanasDisponibles = useCallback(async () => {
+    if (usuario?.rol !== 'cliente') return;
+    try {
+      const response = await authenticatedFetch(`${API_URL}/api/campanas/activas`);
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudieron cargar las promociones'));
+      const data: { campanas?: CampanaDisponible[] } = await response.json();
+      const offers = Array.isArray(data.campanas) ? data.campanas : [];
+      setCampanasDisponibles(offers);
+      setCampanaSeleccionada(current => current && offers.some(campaign => campaign.id === current) ? current : null);
+    } catch (error) {
+      console.error('No se pudieron cargar las promociones:', error);
+      setCampanasDisponibles([]);
+      setCampanaSeleccionada(null);
+    }
+  }, [usuario?.id, usuario?.rol]);
 
   const cargarTarifas = useCallback(async () => {
     if (!usuario?.id) return;
@@ -1660,6 +1768,7 @@ export default function App() {
       setArchivosChatAdmin(Array.isArray(archivosChatData.archivos) ? archivosChatData.archivos : []);
       setConfiguracionPago(configData);
       setConfigPagoAdmin(configData.pagoMovil);
+      setConfigBinanceAdmin(configData.binance);
       setConfiguracionTarifas(tarifasData.tarifas);
       setConfiguracionTarifasAdmin(tarifasData.tarifas);
       setTasasCambio(tarifasData.tasas);
@@ -1836,6 +1945,37 @@ export default function App() {
     }
   };
 
+  const guardarConfiguracionBinanceAdmin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    try {
+      const response = await authenticatedFetch(`${API_URL}/api/pagos/admin/binance`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(configBinanceAdmin)
+      });
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo guardar Binance Pay'));
+      await cargarPanelAdmin();
+      setMensajeAdmin('Datos de Binance Pay guardados. Los pagos se verificarán manualmente.');
+    } catch (error) {
+      setErrorAdmin(error instanceof Error ? error.message : 'No se pudieron guardar los datos de Binance Pay.');
+    }
+  };
+
+  const cambiarMetodoPagoAdmin = async (metodo: MetodoPagoViaje, activo: boolean) => {
+    try {
+      const response = await authenticatedFetch(`${API_URL}/api/pagos/admin/metodos/${metodo}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activo })
+      });
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo actualizar el método de pago'));
+      await cargarPanelAdmin();
+      setMensajeAdmin(`${metodo === 'binance' ? 'Binance Pay' : 'Pago Móvil'} ${activo ? 'activado' : 'desactivado'}.`);
+    } catch (error) {
+      setErrorAdmin(error instanceof Error ? error.message : 'No se pudo actualizar el método de pago.');
+    }
+  };
+
   const guardarTarifasAdmin = async (event: React.FormEvent) => {
     event.preventDefault();
     setErrorAdmin('');
@@ -1900,25 +2040,39 @@ export default function App() {
       void cargarTarifas();
       return;
     }
-    if (metodoPagoViaje === 'pago_movil' && !tasasCambio) {
+    if (!campanaCubreTotal && metodoPagoViaje === 'pago_movil' && !tasasCambio) {
       alert(errorTarifas || 'Pago Móvil requiere que la tasa BCV esté disponible.');
       void cargarTarifas();
+      return;
+    }
+    if (!campanaCubreTotal && !configuracionPago?.metodos?.[metodoPagoViaje]) {
+      alert('Ese método de pago está desactivado. Elige otro método.');
+      void cargarConfiguracionPago();
       return;
     }
     if (!rutaCompletaLista || esperandoNombreDireccion || !coordsOrigen || !coordsDestino || distanciaKm <= 0 || tiempoEstimadoMin <= 0) {
       alert('Completa el origen y destino, y espera a que se calcule la ruta.');
       return;
     }
-    if (metodoPagoViaje === 'pago_movil' && !/^\d{1,10}$/.test(referenciaPago.trim())) {
+    if (!campanaCubreTotal && metodoPagoViaje === 'pago_movil' && !/^\d{1,10}$/.test(referenciaPago.trim())) {
       alert('Ingresa una referencia de Pago Móvil válida.');
       return;
     }
-    if (metodoPagoViaje === 'pago_movil'
+    if (!campanaCubreTotal && metodoPagoViaje === 'binance' && !/^[A-Za-z0-9._-]{1,100}$/.test(referenciaPago.trim())) {
+      alert('Ingresa el ID o la referencia de Binance Pay.');
+      return;
+    }
+    if (!campanaCubreTotal && metodoPagoViaje === 'pago_movil'
       && !(configuracionPago?.pagoMovil.banco
         && configuracionPago.pagoMovil.telefono
         && configuracionPago.pagoMovil.cedula
         && configuracionPago.pagoMovil.titular)) {
       alert('Pago Móvil todavía no está configurado por Llévalo. Inténtalo más tarde.');
+      return;
+    }
+    if (!campanaCubreTotal && metodoPagoViaje === 'binance'
+      && !(configuracionPago?.binance.payId || configuracionPago?.binance.email || configuracionPago?.binance.qrUrl)) {
+      alert('Binance Pay todavía no está configurado por Llévalo. Inténtalo más tarde.');
       return;
     }
     setEnviandoPedido(true);
@@ -1939,12 +2093,15 @@ export default function App() {
           destino_lat: coordsDestino.lat, destino_lon: coordsDestino.lng,
           distancia_km: distanciaKm, tiempo_min: tiempoEstimadoMin, tarifa: tarifaTotal,
           metodo_pago: metodoPagoViaje,
-          referencia_pago: metodoPagoViaje === 'pago_movil' ? referenciaPago.trim() : undefined
+          referencia_pago: campanaCubreTotal ? undefined : referenciaPago.trim(),
+          empresa_ubicacion_en: ubicacionEmpresaSolicitud,
+          campana_id: campanaSeleccionada
         })
       });
       if (!res.ok) throw new Error(await mensajeErrorApi(res, 'No se pudo publicar el pedido'));
       setOrigenInput(''); setDestinoInput('');
       setReferenciaPago('');
+      setCampanaSeleccionada(null);
       setCoordsOrigen(null); setCoordsDestino(null);
       setDistanciaKm(0); setTiempoEstimadoMin(0);
       await sincronizarDatos();
@@ -2032,6 +2189,24 @@ export default function App() {
     navegarA('admin');
     void cargarPanelAdmin();
   };
+  const manejarAccionPublicidadAdmin = (_adId: number | null) => {
+    if (!usuario) {
+      publicidadAdminNotificacionPendienteRef.current = true;
+      setActiveTab('auth');
+      return;
+    }
+    if (!usuario.es_admin) {
+      alert('Inicia sesión con una cuenta de administrador para revisar la publicidad.');
+      return;
+    }
+    setSeccionAdmin('publicidad');
+    navegarA('admin');
+    void cargarPanelAdmin();
+  };
+  const manejarAccionPublicidadAdminRef = useRef(manejarAccionPublicidadAdmin);
+  useEffect(() => {
+    manejarAccionPublicidadAdminRef.current = manejarAccionPublicidadAdmin;
+  });
   const manejarAccionPagoAdminRef = useRef(manejarAccionPagoAdmin);
   useEffect(() => {
     manejarAccionPagoAdminRef.current = manejarAccionPagoAdmin;
@@ -2046,6 +2221,16 @@ export default function App() {
       return;
     }
     alert('La cuenta no tiene permisos de administrador para revisar este pago.');
+  }, [usuario]);
+
+  useEffect(() => {
+    if (!publicidadAdminNotificacionPendienteRef.current || !usuario) return;
+    publicidadAdminNotificacionPendienteRef.current = false;
+    if (usuario.es_admin) {
+      manejarAccionPublicidadAdminRef.current(null);
+      return;
+    }
+    alert('La cuenta no tiene permisos de administrador para revisar la publicidad.');
   }, [usuario]);
 
   const activarAvisosAdmin = async () => {
@@ -2127,7 +2312,7 @@ export default function App() {
 
         guardar(await PushNotifications.addListener('pushNotificationActionPerformed', event => {
           const data = event.notification.data as Record<string, unknown> | undefined;
-          if (data?.kind === 'admin_payment_pending') return;
+          if (data?.kind === 'admin_payment_pending' || data?.kind === 'admin_ad_pending') return;
           const orderId = Number(data?.orderId);
           void manejarAccionAvisoRef.current(
             event.actionId === 'apply' ? 'apply' : 'open',
@@ -2182,9 +2367,9 @@ export default function App() {
     };
     const manejarError = (error: unknown) => {
       if (descartado) return;
-      console.error('No se pudieron activar las notificaciones de pagos para el administrador:', error);
+      console.error('No se pudieron activar las notificaciones administrativas:', error);
       setAvisosAdminActivos(false);
-      setErrorAvisosAdmin(error instanceof Error ? error.message : 'No se pudieron activar los avisos de pagos.');
+      setErrorAvisosAdmin(error instanceof Error ? error.message : 'No se pudieron activar los avisos administrativos.');
     };
 
     const iniciarRegistro = async () => {
@@ -2195,6 +2380,13 @@ export default function App() {
         guardar(await PushNotifications.addListener('registrationError', manejarError));
         guardar(await PushNotifications.addListener('pushNotificationActionPerformed', event => {
           const data = event.notification.data as Record<string, unknown> | undefined;
+          if (data?.kind === 'admin_ad_pending') {
+            const adId = Number(data.adId);
+            manejarAccionPublicidadAdminRef.current(
+              Number.isSafeInteger(adId) && adId > 0 ? adId : null
+            );
+            return;
+          }
           if (data?.kind !== 'admin_payment_pending') return;
           const orderId = Number(data.orderId);
           void manejarAccionPagoAdminRef.current(
@@ -2322,12 +2514,17 @@ export default function App() {
     if (!('serviceWorker' in navigator)) return;
     const recibirAccion = (event: MessageEvent<unknown>) => {
       if (!event.data || typeof event.data !== 'object') return;
-      const data = event.data as { type?: unknown; action?: unknown; orderId?: unknown };
+      const data = event.data as { type?: unknown; action?: unknown; orderId?: unknown; adId?: unknown };
       const orderId = typeof data.orderId === 'number' && Number.isSafeInteger(data.orderId)
         ? data.orderId
         : null;
+      const adId = typeof data.adId === 'number' && Number.isSafeInteger(data.adId) ? data.adId : null;
       if (data.type === 'admin-payment-notification-action') {
         manejarAccionPagoAdminRef.current(orderId);
+        return;
+      }
+      if (data.type === 'admin-ad-notification-action') {
+        manejarAccionPublicidadAdminRef.current(adId);
         return;
       }
       if (data.type === 'driver-notification-action' && typeof data.action === 'string') {
@@ -3200,6 +3397,7 @@ export default function App() {
     const orderId = Number.isSafeInteger(orderIdValue) && orderIdValue > 0 ? orderIdValue : null;
     params.delete('notificationAction');
     params.delete('orderId');
+    params.delete('adId');
     const query = params.toString();
     window.history.replaceState(
       null,
@@ -3208,6 +3406,10 @@ export default function App() {
     );
     if (action === 'admin-payment') {
       manejarAccionPagoAdminRef.current(orderId);
+    } else if (action === 'admin-ad') {
+      const adIdValue = Number(params.get('adId'));
+      const adId = Number.isSafeInteger(adIdValue) && adIdValue > 0 ? adIdValue : null;
+      manejarAccionPublicidadAdminRef.current(adId);
     } else {
       void manejarAccionAvisoRef.current(action, orderId);
     }
@@ -3236,11 +3438,15 @@ export default function App() {
     }
     return 'Llegaste al punto B. Confirma manualmente la entrega para finalizar.';
   })();
-  const pagoPedidoCompleto = Boolean(configuracionPago?.pagoMovil.banco
-    && configuracionPago.pagoMovil.telefono
-    && configuracionPago.pagoMovil.cedula
-    && configuracionPago.pagoMovil.titular)
-    && /^\d{1,10}$/.test(referenciaPago.trim());
+  const pagoPedidoCompleto = campanaCubreTotal || (Boolean(configuracionPago?.metodos?.[metodoPagoViaje])
+    && (metodoPagoViaje === 'pago_movil'
+      ? Boolean(configuracionPago?.pagoMovil.banco
+        && configuracionPago.pagoMovil.telefono
+        && configuracionPago.pagoMovil.cedula
+        && configuracionPago.pagoMovil.titular)
+        && /^\d{1,10}$/.test(referenciaPago.trim())
+      : Boolean(configuracionPago?.binance.payId || configuracionPago?.binance.email || configuracionPago?.binance.qrUrl)
+        && /^[A-Za-z0-9._-]{1,100}$/.test(referenciaPago.trim())));
 
   useEffect(() => {
     if (usuario?.rol !== 'repartidor' || !pedidoAsignadoRepartidor || !coordsUsuarioGPS) {
@@ -4432,7 +4638,7 @@ export default function App() {
                                 {pasoSolicitud === 'tipo' ? 'Paso 1 de 3' : pasoSolicitud === 'ruta' ? 'Paso 2 de 3' : 'Paso 3 de 3'}
                               </p>
                               <h2 id="solicitud-title" className="mt-1 text-lg font-black md:text-2xl">
-                                {pasoSolicitud === 'tipo' ? '¿Qué necesitas hoy?' : pasoSolicitud === 'ruta' ? 'Indica la ruta' : 'Confirma tu Pago Móvil'}
+                                {pasoSolicitud === 'tipo' ? '¿Qué necesitas hoy?' : pasoSolicitud === 'ruta' ? 'Indica la ruta' : 'Confirma tu pago'}
                               </h2>
                             </div>
                             <button type="button" aria-label="Volver al inicio" onClick={() => { setPasoSolicitud(null); navegarA('home'); }} className={`rounded-2xl border p-2.5 ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}>
@@ -4455,7 +4661,7 @@ export default function App() {
                                     </button>
                                   ))}
                                 </div>
-                                <button type="button" onClick={() => { setPasoSolicitud('ruta'); void cargarConfiguracionPago(); }} className="w-full rounded-2xl bg-[#FF5722] px-5 py-3.5 text-sm font-black text-white shadow-lg transition hover:bg-[#F4511E]">
+                                <button type="button" onClick={() => { setPasoSolicitud('ruta'); void cargarConfiguracionPago(); void cargarCampanasDisponibles(); }} className="w-full rounded-2xl bg-[#FF5722] px-5 py-3.5 text-sm font-black text-white shadow-lg transition hover:bg-[#F4511E]">
                                   Aceptar y elegir direcciones <ArrowRight size={17} className="ml-1 inline" />
                                 </button>
                               </div>
@@ -4464,6 +4670,39 @@ export default function App() {
 
                           {pasoSolicitud === 'ruta' && (
                             <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-2.5 py-2 md:gap-3">
+                              {perfilEmpresa?.activo && perfilEmpresa.nombre_empresa && perfilEmpresa.lat !== null && perfilEmpresa.lon !== null && (
+                                <div className={`rounded-2xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-white'}`}>
+                                  <p className="mb-2 text-[10px] font-black uppercase tracking-wide text-[#FF5722]">Solicitud para {perfilEmpresa.nombre_empresa}</p>
+                                  <div className="grid gap-2 sm:grid-cols-3">
+                                    {([
+                                      [null, 'Direcciones manuales'],
+                                      ['origen', 'Local como origen'],
+                                      ['destino', 'Local como destino']
+                                    ] as const).map(([ubicacion, etiqueta]) => (
+                                      <button
+                                        key={ubicacion ?? 'manual'}
+                                        type="button"
+                                        aria-pressed={ubicacionEmpresaSolicitud === ubicacion}
+                                        onClick={() => {
+                                          setUbicacionEmpresaSolicitud(ubicacion);
+                                          if (ubicacion === 'origen') {
+                                            setOrigenInput(perfilEmpresa.direccion);
+                                            setCoordsOrigen({ lat: perfilEmpresa.lat!, lng: perfilEmpresa.lon! });
+                                            setSugerenciasOrigen([]);
+                                          } else if (ubicacion === 'destino') {
+                                            setDestinoInput(perfilEmpresa.direccion);
+                                            setCoordsDestino({ lat: perfilEmpresa.lat!, lng: perfilEmpresa.lon! });
+                                            setSugerenciasDestino([]);
+                                          }
+                                        }}
+                                        className={`rounded-xl border px-3 py-2 text-[11px] font-bold transition ${ubicacionEmpresaSolicitud === ubicacion ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : darkMode ? 'border-slate-700 text-slate-300' : 'border-slate-200 text-slate-600'}`}
+                                      >
+                                        {etiqueta}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                               <div className="relative min-h-[220px] h-[min(43dvh,520px)] flex-1 overflow-hidden rounded-3xl border shadow-sm">
                                 <React.Suspense fallback={<div className="flex h-full items-center justify-center bg-slate-100 text-xs font-bold text-slate-500">Cargando mapa...</div>}>
                                   <MapaGoogle
@@ -4537,7 +4776,7 @@ export default function App() {
                               <div className="flex items-center justify-between gap-2">
                                 <button type="button" onClick={() => setPasoSolicitud('tipo')} className={`shrink-0 rounded-2xl border px-3 py-2.5 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}><ArrowLeft size={15} className="mr-1 inline" /> Atrás</button>
                                 <span className="min-w-0 text-center text-[10px] font-semibold text-slate-500">{rutaCompletaLista ? `${distanciaKm} km · ~${tiempoEstimadoMin} min` : modoSeleccionMapa === 'origen' ? 'Toca el mapa para elegir el origen' : modoSeleccionMapa === 'destino' ? 'Toca el mapa para elegir el destino' : ''}</span>
-                                <button type="button" disabled={!rutaCompletaLista || esperandoNombreDireccion || distanciaKm <= 0 || tiempoEstimadoMin <= 0} onClick={() => { setPasoSolicitud('pago'); void cargarConfiguracionPago(); }} className="shrink-0 rounded-2xl bg-[#FF5722] px-3 py-2.5 text-xs font-black text-white shadow-md disabled:cursor-not-allowed disabled:opacity-50">Continuar <ArrowRight size={15} className="ml-1 inline" /></button>
+                                <button type="button" disabled={!rutaCompletaLista || esperandoNombreDireccion || distanciaKm <= 0 || tiempoEstimadoMin <= 0} onClick={() => { setPasoSolicitud('pago'); void cargarConfiguracionPago(); void cargarCampanasDisponibles(); }} className="shrink-0 rounded-2xl bg-[#FF5722] px-3 py-2.5 text-xs font-black text-white shadow-md disabled:cursor-not-allowed disabled:opacity-50">Continuar <ArrowRight size={15} className="ml-1 inline" /></button>
                               </div>
                             </div>
                           )}
@@ -4545,37 +4784,78 @@ export default function App() {
                           {pasoSolicitud === 'pago' && (
                             <div className="flex flex-1 items-center justify-center overflow-y-auto py-5">
                               <div className="w-full max-w-lg space-y-4 py-5 md:py-7">
+                                {campanasDisponibles.length > 0 && (
+                                  <div className={`space-y-2 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
+                                    <p className="text-[10px] font-black uppercase tracking-wide text-[#FF5722]">Promociones disponibles</p>
+                                    <div className="space-y-2">
+                                      <button type="button" aria-pressed={campanaSeleccionada === null} onClick={() => setCampanaSeleccionada(null)} className={`w-full rounded-xl border p-3 text-left text-xs font-bold ${campanaSeleccionada === null ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : darkMode ? 'border-slate-700 text-slate-300' : 'border-slate-200 text-slate-600'}`}>
+                                        Sin promoción
+                                      </button>
+                                      {campanasDisponibles.filter(campana => campana.beneficio !== 'banner').map(campana => (
+                                        <button key={campana.id} type="button" aria-pressed={campanaSeleccionada === campana.id} onClick={() => { setCampanaSeleccionada(campana.id); setReferenciaPago(''); }} className={`w-full rounded-xl border p-3 text-left transition ${campanaSeleccionada === campana.id ? 'border-[#FF5722] bg-orange-50 dark:bg-orange-950/30' : darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+                                          <span className="block text-xs font-black">{campana.titulo}</span>
+                                          <span className="mt-1 block text-[10px] text-slate-500">{campana.descripcion}</span>
+                                          <span className="mt-1 block text-[10px] font-bold text-emerald-600">{campana.usosRestantes} usos disponibles</span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                                {!campanaCubreTotal && (
+                                <div className="grid grid-cols-2 gap-2">
+                                  {([['pago_movil', 'Pago Móvil'], ['binance', 'Binance Pay']] as const)
+                                    .filter(([metodo]) => configuracionPago?.metodos?.[metodo])
+                                    .map(([metodo, etiqueta]) => (
+                                      <button key={metodo} type="button" aria-pressed={metodoPagoViaje === metodo} onClick={() => { setMetodoPagoViaje(metodo); setReferenciaPago(''); }} className={`rounded-xl border px-3 py-2.5 text-xs font-bold transition ${metodoPagoViaje === metodo ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-300'}`}>
+                                        {etiqueta}
+                                      </button>
+                                    ))}
+                                </div>
+                                )}
+                                {campanaCubreTotal && (
+                                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
+                                    El presupuesto de la campaña cubre el monto del servicio. No necesitas enviar un pago ni un comprobante.
+                                  </div>
+                                )}
+                                {!campanaCubreTotal && (
                                 <div className="rounded-2xl border border-orange-100 bg-orange-50/70 p-4 dark:border-slate-700 dark:bg-slate-950/70">
-                                  <p className="text-[10px] font-black uppercase tracking-wider text-[#FF5722]">Pago Móvil</p>
-                                  {cargandoConfiguracionPago ? <p className="mt-2 text-xs text-slate-500">Cargando datos de pago…</p> : configuracionPago?.pagoMovil.telefono ? (
+                                  <p className="text-[10px] font-black uppercase tracking-wider text-[#FF5722]">{metodoPagoViaje === 'binance' ? 'Binance Pay' : 'Pago Móvil'}</p>
+                                  {cargandoConfiguracionPago ? <p className="mt-2 text-xs text-slate-500">Cargando datos de pago…</p> : metodoPagoViaje === 'binance' && (configuracionPago?.binance.payId || configuracionPago?.binance.email || configuracionPago?.binance.qrUrl) ? (
+                                    <div className="mt-2 space-y-1 text-xs">
+                                      {configuracionPago.binance.payId && <p><strong>ID Binance Pay:</strong> {configuracionPago.binance.payId}</p>}
+                                      {configuracionPago.binance.email && <p><strong>Correo:</strong> {configuracionPago.binance.email}</p>}
+                                      {configuracionPago.binance.qrUrl && <a className="inline-flex items-center gap-1 font-bold text-[#FF5722] underline" href={configuracionPago.binance.qrUrl} target="_blank" rel="noopener noreferrer">Abrir QR de pago</a>}
+                                    </div>
+                                  ) : metodoPagoViaje === 'pago_movil' && configuracionPago?.pagoMovil.telefono ? (
                                     <div className="mt-2 space-y-1 text-xs">
                                       <p><strong>Banco:</strong> {configuracionPago.pagoMovil.banco}</p>
                                       <p><strong>Teléfono:</strong> {configuracionPago.pagoMovil.telefono}</p>
                                       <p><strong>Cédula/RIF:</strong> {configuracionPago.pagoMovil.cedula}</p>
                                       <p><strong>Titular:</strong> {configuracionPago.pagoMovil.titular}</p>
                                     </div>
-                                  ) : <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Pago Móvil aún no está configurado. No se puede enviar la solicitud por ahora.</p>}
+                                  ) : <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Este método de pago aún no está configurado.</p>}
                                 </div>
+                                )}
 
                                 <div className={`grid grid-cols-2 gap-3 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
                                   <div><p className="text-[10px] font-bold text-slate-500">Distancia</p><p className="mt-1 text-sm font-black">{distanciaKm} km · ~{tiempoEstimadoMin} min</p></div>
-                                  <div className="text-right"><p className="text-[10px] font-bold text-slate-500">Total</p><p className="mt-1 text-sm font-black text-[#FF5722]">${tarifaUsd.toFixed(2)} USD</p><p className="text-xs font-bold">{tarifaEnBolivares || 'Tasa BCV no disponible'}</p></div>
+                                  <div className="text-right"><p className="text-[10px] font-bold text-slate-500">Total</p><p className="mt-1 text-sm font-black text-[#FF5722]">${totalConCampanaUsd.toFixed(2)} USD</p><p className="text-xs font-bold">{totalConCampanaBs || (totalConCampanaUsd === 0 ? '$0.00' : 'Tasa BCV no disponible')}</p>{descuentoCampanaEstimado > 0 && <p className="text-[10px] text-slate-500">Antes ${tarifaUsd.toFixed(2)} · ahorro ${descuentoCampanaEstimado.toFixed(2)}</p>}</div>
                                 </div>
 
                                 {errorTarifas && <p role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">{errorTarifas}</p>}
                                 {tasasCambio?.desactualizada && <p role="status" className="text-[10px] text-amber-700 dark:text-amber-300">La tasa BCV mostrada corresponde al último valor disponible.</p>}
 
-                                <label className="block text-xs font-bold">
-                                  Número de comprobante
-                                  <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={10} value={referenciaPago} onChange={event => setReferenciaPago(event.target.value.replace(/[^0-9]/g, ''))} className={`mt-1 w-full rounded-2xl border px-3 py-3 ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
-                                </label>
-                                <p className="text-[11px] leading-relaxed text-slate-500">Un administrador verificará la referencia. El servicio se publicará para los repartidores solo después de confirmar el pago.</p>
+                                {!campanaCubreTotal && <label className="block text-xs font-bold">
+                                  {metodoPagoViaje === 'binance' ? 'ID o referencia de Binance Pay' : 'Número de comprobante'}
+                                  <input type="text" inputMode={metodoPagoViaje === 'binance' ? 'text' : 'numeric'} maxLength={metodoPagoViaje === 'binance' ? 100 : 10} value={referenciaPago} onChange={event => setReferenciaPago(metodoPagoViaje === 'binance' ? event.target.value.replace(/[^A-Za-z0-9._-]/g, '') : event.target.value.replace(/[^0-9]/g, ''))} className={`mt-1 w-full rounded-2xl border px-3 py-3 ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
+                                </label>}
+                                {!campanaCubreTotal && <p className="text-[11px] leading-relaxed text-slate-500">Un administrador verificará el pago manualmente. El servicio se publicará después de confirmarlo.</p>}
                                 {errorPago && <p role="alert" className="text-xs font-semibold text-red-600">{errorPago}</p>}
 
                                 <div className="flex gap-3">
                                   <button type="button" onClick={() => setPasoSolicitud('ruta')} className={`flex-1 rounded-2xl border px-4 py-3 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}><ArrowLeft size={15} className="mr-1 inline" /> Volver al mapa</button>
-                                  <button type="button" disabled={!rutaCompletaLista || !pagoPedidoCompleto || enviandoPedido || cargandoTarifas || !configuracionTarifas || !tasasCambio || cargandoConfiguracionPago || !configuracionPago?.pagoMovil.telefono} onClick={() => void handleCrearPedido()} className="flex-1 rounded-2xl bg-[#FF5722] px-4 py-3 text-xs font-black text-white shadow-md disabled:cursor-not-allowed disabled:opacity-50">
-                                    {enviandoPedido ? 'Enviando…' : 'Enviar a revisión'}
+                                  <button type="button" disabled={!rutaCompletaLista || !pagoPedidoCompleto || enviandoPedido || cargandoTarifas || !configuracionTarifas || (!campanaCubreTotal && metodoPagoViaje === 'pago_movil' && !tasasCambio) || cargandoConfiguracionPago} onClick={() => void handleCrearPedido()} className="flex-1 rounded-2xl bg-[#FF5722] px-4 py-3 text-xs font-black text-white shadow-md disabled:cursor-not-allowed disabled:opacity-50">
+                                    {enviandoPedido ? 'Enviando…' : campanaCubreTotal ? 'Usar promoción' : 'Enviar a revisión'}
                                   </button>
                                 </div>
                               </div>
@@ -4789,7 +5069,7 @@ export default function App() {
                     </div>
 
                     <div className="space-y-2 text-xs">
-                      <p><strong>Cliente:</strong> {pedidoAsignadoRepartidor.cliente_nombre}</p>
+                      <p><strong>Cliente:</strong> {pedidoAsignadoRepartidor.cliente_nombre} · {pedidoAsignadoRepartidor.empresa_nombre ? `Empresa · ${pedidoAsignadoRepartidor.empresa_nombre}` : 'Cliente'}</p>
                       {pedidoAsignadoRepartidor.metodo_pago && pedidoAsignadoRepartidor.metodo_pago !== 'no_aplica' && <p><strong>Pago:</strong> {etiquetaMetodoPago(pedidoAsignadoRepartidor.metodo_pago)} · {pedidoAsignadoRepartidor.estado_pago === 'pagado' ? 'Confirmado' : pedidoAsignadoRepartidor.metodo_pago === 'efectivo' ? 'Pendiente en punto A' : 'Pendiente de revisión'}</p>}
                       <p><strong>Descripción:</strong> {pedidoAsignadoRepartidor.descripcion}</p>
                       <p><strong>Origen (Punto A):</strong> {pedidoAsignadoRepartidor.origen_texto}</p>
@@ -4861,6 +5141,9 @@ export default function App() {
                             </div>
 
                             <p className="text-xs font-bold">{p.descripcion}</p>
+                            <span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-black ${p.empresa_nombre ? 'bg-violet-500/10 text-violet-600 dark:text-violet-300' : darkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
+                              {p.empresa_nombre ? `Empresa · ${p.empresa_nombre}` : 'Cliente'}
+                            </span>
                             <p className="text-[11px] text-slate-500"><strong>Origen:</strong> {p.origen_texto}</p>
                             <p className="text-[11px] text-slate-500"><strong>Destino:</strong> {p.destino_texto}</p>
                             <button type="button" onClick={() => void abrirPerfilPublico(p.id, p.cliente_id)} className="rounded-xl border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 transition hover:border-orange-300 hover:text-[#FF5722] dark:border-slate-700 dark:text-slate-300">
@@ -5147,6 +5430,25 @@ export default function App() {
                       })}
                     </div>
                   </div>
+                  {usuario.rol === 'cliente' && (
+                    <>
+                      <CompanyAccountPanel
+                        apiBaseUrl={API_URL}
+                        darkMode={darkMode}
+                        perfil={perfilEmpresa}
+                        authenticatedRequest={authenticatedFetch}
+                        onProfileChanged={setPerfilEmpresa}
+                      />
+                      {perfilEmpresa?.activo && (
+                        <CompanyAdvertisingPanel
+                          apiBaseUrl={API_URL}
+                          darkMode={darkMode}
+                          authenticatedRequest={authenticatedFetch}
+                          onUpdated={() => void cargarAnunciosPublicos()}
+                        />
+                      )}
+                    </>
+                  )}
                 </div>
 
                 {usuario.rol === 'repartidor' && (
@@ -5231,6 +5533,8 @@ export default function App() {
                 ['pedidos', 'Pedidos'],
                 ['pagos', 'Pagos'],
                 ['tarifas', 'Tarifas'],
+                ['empresas', 'Empresas'],
+                ['campanas', 'Campañas'],
                 ['publicidad', 'Publicidad'],
                 ['archivos', 'Chats']
               ] as const).map(([id, label]) => (
@@ -5250,6 +5554,29 @@ export default function App() {
             </div>
 
             <div id="admin-section-panel" role="tabpanel" aria-labelledby={`admin-tab-${seccionAdmin}`} className="space-y-4">
+            {seccionAdmin === 'empresas' && (
+              <AdminAccordion
+                title="Cuentas empresariales"
+                darkMode={darkMode}
+                badge={<Building2 size={16} className="text-[#FF5722]" />}
+              >
+                <BusinessAdminPanel
+                  apiBaseUrl={API_URL}
+                  darkMode={darkMode}
+                  authenticatedRequest={authenticatedFetch}
+                />
+              </AdminAccordion>
+            )}
+            {seccionAdmin === 'campanas' && (
+              <AdminAccordion title="Campañas y promociones" darkMode={darkMode}>
+                <CampaignAdminPanel
+                  apiBaseUrl={API_URL}
+                  darkMode={darkMode}
+                  authenticatedRequest={authenticatedFetch}
+                  onUpdated={() => void cargarAnunciosPublicos()}
+                />
+              </AdminAccordion>
+            )}
             {seccionAdmin === 'publicidad' && (
               <AdminAdvertisingPanel
                 apiBaseUrl={API_URL}
@@ -5669,7 +5996,7 @@ export default function App() {
                 <form onSubmit={guardarConfiguracionPagoAdmin} className={`space-y-4 rounded-3xl border p-5 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-orange-100 bg-white'}`}>
                   <div>
                     <h3 className="text-base font-black">Datos para recibir Pago Móvil</h3>
-                    <p className="mt-1 text-xs text-slate-500">Se mostrarán a los clientes al solicitar un viaje o envío.</p>
+                    <p className="mt-1 text-xs text-slate-500">El comprobante se revisa manualmente antes de publicar el servicio.</p>
                   </div>
                   {([
                     ['banco', 'Banco'],
@@ -5684,6 +6011,47 @@ export default function App() {
                   ))}
                   <button type="submit" className="w-full rounded-xl bg-[#FF5722] py-3 text-xs font-bold text-white">Guardar datos de Pago Móvil</button>
                 </form>
+
+                <form onSubmit={guardarConfiguracionBinanceAdmin} className={`space-y-4 rounded-3xl border p-5 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-orange-100 bg-white'}`}>
+                  <div>
+                    <h3 className="text-base font-black">Binance Pay</h3>
+                    <p className="mt-1 text-xs text-slate-500">Los pagos se comprobarán manualmente en la cuenta de Binance.</p>
+                  </div>
+                  {([
+                    ['payId', 'ID de Binance Pay'],
+                    ['email', 'Correo asociado'],
+                    ['qrUrl', 'Enlace HTTPS del QR']
+                  ] as const).map(([field, label]) => (
+                    <label key={field} className="block text-xs font-bold">
+                      {label}
+                      <input maxLength={field === 'qrUrl' ? 2048 : field === 'email' ? 254 : 120} type={field === 'email' ? 'email' : 'text'} value={configBinanceAdmin[field]} onChange={event => setConfigBinanceAdmin(current => ({ ...current, [field]: event.target.value }))} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`} />
+                    </label>
+                  ))}
+                  <button type="submit" className="w-full rounded-xl bg-[#FF5722] py-3 text-xs font-bold text-white">Guardar Binance Pay</button>
+                </form>
+
+                <div className={`space-y-3 rounded-3xl border p-5 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-orange-100 bg-white'}`}>
+                  <h3 className="text-base font-black">Métodos disponibles</h3>
+                  {([
+                    ['pago_movil', 'Pago Móvil'],
+                    ['binance', 'Binance Pay']
+                  ] as const).map(([metodo, etiqueta]) => (
+                    <label key={metodo} className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
+                      <span>
+                        <span className="block text-xs font-bold">{etiqueta}</span>
+                        <span className="text-[10px] text-slate-500">{configuracionPago?.metodos?.[metodo] ? 'Activo' : 'Desactivado'}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(configuracionPago?.metodos?.[metodo])}
+                        onChange={event => void cambiarMetodoPagoAdmin(metodo, event.target.checked)}
+                        className="h-5 w-5 accent-[#FF5722]"
+                        aria-label={`${configuracionPago?.metodos?.[metodo] ? 'Desactivar' : 'Activar'} ${etiqueta}`}
+                      />
+                    </label>
+                  ))}
+                  <p className="text-[10px] text-slate-500">Siempre debe quedar al menos un método activo. Antes de activar uno, guarda sus datos de recepción.</p>
+                </div>
 
               </div>
             </div>

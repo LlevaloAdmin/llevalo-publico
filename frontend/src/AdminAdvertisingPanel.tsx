@@ -221,6 +221,7 @@ export function AdminAdvertisingPanel({
   const [ajuste, setAjuste] = useState<AjusteAnuncio>('cover');
   const [imagen, setImagen] = useState<File | null>(null);
   const [imagenPreview, setImagenPreview] = useState('');
+  const [adminImageUrls, setAdminImageUrls] = useState<Record<number, string>>({});
   const inputImagenRef = useRef<HTMLInputElement>(null);
   const previewObjectUrlRef = useRef<string | null>(null);
 
@@ -245,6 +246,29 @@ export function AdminAdvertisingPanel({
     // oxlint-disable-next-line react/set-state-in-effect
     void cargarAnuncios();
   }, [cargarAnuncios]);
+
+  useEffect(() => {
+    let descartado = false;
+    const urls: string[] = [];
+    const pendingImages = anuncios.filter(anuncio => anuncio.empresaUsuarioId && !anuncio.imagenUrl);
+    void Promise.all(pendingImages.map(async anuncio => {
+      const response = await authenticatedRequest(`${endpoint}/admin/${anuncio.id}/imagen`);
+      if (!response.ok) throw new Error(await mensajeError(response));
+      const url = URL.createObjectURL(await response.blob());
+      urls.push(url);
+      return [anuncio.id, url] as const;
+    })).then(entries => {
+      if (!descartado) setAdminImageUrls(Object.fromEntries(entries));
+      else urls.forEach(url => URL.revokeObjectURL(url));
+    }).catch(error => {
+      if (!descartado) console.error('No se pudieron cargar las imágenes pendientes de revisión:', error);
+      urls.forEach(url => URL.revokeObjectURL(url));
+    });
+    return () => {
+      descartado = true;
+      urls.forEach(url => URL.revokeObjectURL(url));
+    };
+  }, [anuncios, authenticatedRequest, endpoint]);
 
   useEffect(() => () => {
     if (previewObjectUrlRef.current) URL.revokeObjectURL(previewObjectUrlRef.current);
@@ -276,7 +300,7 @@ export function AdminAdvertisingPanel({
     setFormato(anuncio.formato || 'banner');
     setAjuste(anuncio.ajuste || 'cover');
     setImagen(null);
-    setImagenPreview(`${apiBaseUrl}${anuncio.imagenUrl}`);
+    setImagenPreview(anuncio.imagenUrl ? `${apiBaseUrl}${anuncio.imagenUrl}` : adminImageUrls[anuncio.id] || '');
     setMensaje('');
     setError('');
   };
@@ -333,6 +357,28 @@ export function AdminAdvertisingPanel({
     } catch (deleteError) {
       console.error('No se pudo eliminar el anuncio:', deleteError);
       setError(deleteError instanceof Error ? deleteError.message : 'No se pudo eliminar el anuncio.');
+    }
+  };
+
+  const moderarAnuncio = async (anuncio: AnuncioPublicitario, estado: 'aprobado' | 'rechazado') => {
+    setError('');
+    setMensaje('');
+    try {
+      const response = await authenticatedRequest(`${endpoint}/admin/${anuncio.id}/moderacion`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          estado,
+          nota: estado === 'rechazado' ? 'El anuncio no cumple los requisitos de publicación.' : ''
+        })
+      });
+      if (!response.ok) throw new Error(await mensajeError(response));
+      setMensaje(estado === 'aprobado' ? 'Anuncio aprobado y publicado.' : 'Anuncio rechazado.');
+      await cargarAnuncios();
+      onUpdated();
+    } catch (moderationError) {
+      console.error('No se pudo moderar el anuncio:', moderationError);
+      setError(moderationError instanceof Error ? moderationError.message : 'No se pudo actualizar la revisión.');
     }
   };
 
@@ -448,14 +494,26 @@ export function AdminAdvertisingPanel({
                 <div
                   className={`shrink-0 overflow-hidden rounded-lg bg-white ${anuncio.formato === 'square' ? 'h-20 w-20' : anuncio.formato === 'card' ? 'h-20 w-28' : 'h-20 w-40'}`}
                 >
-                  <img src={`${apiBaseUrl}${anuncio.imagenUrl}`} alt="" className="h-full w-full" style={{ objectFit: anuncio.ajuste || 'cover' }} loading="lazy" />
+                  {anuncio.imagenUrl
+                        || adminImageUrls[anuncio.id]
+                        ? <img src={anuncio.imagenUrl ? `${apiBaseUrl}${anuncio.imagenUrl}` : adminImageUrls[anuncio.id]} alt="" className="h-full w-full" style={{ objectFit: anuncio.ajuste || 'cover' }} loading="lazy" />
+                        : <div className="flex h-full items-center justify-center text-slate-400"><ImagePlus size={20} /></div>}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-black">{anuncio.titulo} {!anuncio.activo && <span className="ml-1 text-amber-600">· Pausado</span>}</p>
+                  {anuncio.empresaUsuarioId && <p className="mt-1 text-[10px] font-semibold text-slate-500">Empresa: {anuncio.empresaNombre || `cuenta #${anuncio.empresaUsuarioId}`}</p>}
+                  {anuncio.estado && <p className={`mt-1 text-[10px] font-bold ${anuncio.estado === 'aprobado' ? 'text-emerald-600' : anuncio.estado === 'rechazado' ? 'text-red-500' : 'text-amber-600'}`}>{anuncio.estado === 'en_revision' ? 'En revisión' : anuncio.estado === 'aprobado' ? 'Aprobado' : 'Rechazado'}</p>}
+                  {anuncio.notaRevision && <p className="mt-1 text-[10px] text-slate-500">{anuncio.notaRevision}</p>}
                   <a href={anuncio.destinoUrl} target="_blank" rel="noopener noreferrer" className="mt-1 block truncate text-[10px] text-[#FF5722]">{anuncio.destinoUrl}</a>
                   <p className="mt-1 text-[10px] text-slate-500">Orden {anuncio.orden}</p>
                 </div>
                 <div className="flex shrink-0 gap-2">
+                  {anuncio.empresaUsuarioId && anuncio.estado !== 'aprobado' && (
+                    <button type="button" onClick={() => void moderarAnuncio(anuncio, 'aprobado')} aria-label={`Aprobar ${anuncio.titulo}`} className="rounded-lg border border-emerald-200 p-2 text-emerald-600 dark:border-emerald-900 dark:text-emerald-400"><Check size={15} /></button>
+                  )}
+                  {anuncio.empresaUsuarioId && anuncio.estado !== 'rechazado' && (
+                    <button type="button" onClick={() => void moderarAnuncio(anuncio, 'rechazado')} aria-label={`Rechazar ${anuncio.titulo}`} className="rounded-lg border border-amber-200 p-2 text-amber-700 dark:border-amber-900 dark:text-amber-400"><X size={15} /></button>
+                  )}
                   <button type="button" onClick={() => editarAnuncio(anuncio)} aria-label={`Editar ${anuncio.titulo}`} className="rounded-lg border border-slate-200 p-2 text-slate-600 dark:border-slate-700 dark:text-slate-300"><Pencil size={15} /></button>
                   <button type="button" onClick={() => void eliminarAnuncio(anuncio)} aria-label={`Eliminar ${anuncio.titulo}`} className="rounded-lg border border-red-200 p-2 text-red-600 dark:border-red-900 dark:text-red-400"><Trash2 size={15} /></button>
                 </div>

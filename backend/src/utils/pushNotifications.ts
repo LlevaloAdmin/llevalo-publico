@@ -11,8 +11,9 @@ interface PushTarget {
 }
 
 interface PushEvent {
-  kind: 'driver_order' | 'driver_update' | 'admin_payment_pending';
-  orderId: number;
+  kind: 'driver_order' | 'driver_update' | 'admin_payment_pending' | 'admin_ad_pending';
+  orderId?: number;
+  adId?: number;
   title: string;
   body: string;
   serviceType?: string;
@@ -98,13 +99,16 @@ const sendToTargets = async (targets: PushTarget[], event: PushEvent): Promise<v
   const remainingSeconds = event.deadline
     ? Math.max(1, Math.ceil((Date.parse(event.deadline) - Date.now()) / 1000))
     : undefined;
-  const ttlSeconds = event.kind === 'admin_payment_pending' ? 604_800 : remainingSeconds ?? 60;
+  const ttlSeconds = event.kind === 'admin_payment_pending' || event.kind === 'admin_ad_pending'
+    ? 604_800
+    : remainingSeconds ?? 60;
   const messageData: Record<string, string> = {
     kind: event.kind,
-    orderId: String(event.orderId),
     title: event.title,
     body: event.body
   };
+  if (event.orderId !== undefined) messageData.orderId = String(event.orderId);
+  if (event.adId !== undefined) messageData.adId = String(event.adId);
   if (event.serviceType) messageData.serviceType = event.serviceType;
   if (event.deadline) messageData.deadline = event.deadline;
 
@@ -188,6 +192,7 @@ export const notifyDriversOfNewOrder = async (pedido: {
 export const notifyAdminsOfPendingPayment = async (pedido: {
   id: number;
   clienteId: number;
+  metodoPago: string;
 }): Promise<void> => {
   await ensurePushTargetsTable();
   const result = await pool.query(
@@ -200,8 +205,27 @@ export const notifyAdminsOfPendingPayment = async (pedido: {
   await sendToTargets(result.rows, {
     kind: 'admin_payment_pending',
     orderId: pedido.id,
-    title: 'Pago móvil por verificar',
-    body: `Pedido ${codigoPedido(pedido.id)} · Revisa el abono en Banplus.`
+    title: `Pago ${pedido.metodoPago === 'binance' ? 'Binance Pay' : 'móvil'} por verificar`,
+    body: `Pedido ${codigoPedido(pedido.id)} · Revisa el comprobante de ${pedido.metodoPago === 'binance' ? 'Binance Pay' : 'Pago Móvil'}.`
+  });
+};
+
+export const notifyAdminsOfPendingAd = async (anuncio: {
+  id: number;
+  businessName: string;
+}): Promise<void> => {
+  await ensurePushTargetsTable();
+  const result = await pool.query(
+    `SELECT d.token, d.platform
+     FROM notification_devices d
+     JOIN usuarios u ON u.id = d.user_id
+     WHERE u.es_admin = TRUE`
+  );
+  await sendToTargets(result.rows, {
+    kind: 'admin_ad_pending',
+    adId: anuncio.id,
+    title: 'Nueva publicidad para revisar',
+    body: `${anuncio.businessName} envió un anuncio para aprobación.`
   });
 };
 

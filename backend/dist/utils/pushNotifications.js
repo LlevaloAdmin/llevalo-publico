@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.notifyDriverOfUpdate = exports.notifyAdminsOfPendingPayment = exports.notifyDriversOfNewOrder = exports.ensurePushTargetsTable = void 0;
+exports.notifyDriverOfUpdate = exports.notifyAdminsOfPendingAd = exports.notifyAdminsOfPendingPayment = exports.notifyDriversOfNewOrder = exports.ensurePushTargetsTable = void 0;
 const app_1 = require("firebase-admin/app");
 const messaging_1 = require("firebase-admin/messaging");
 const db_1 = require("../db");
@@ -77,13 +77,18 @@ const sendToTargets = async (targets, event) => {
     const remainingSeconds = event.deadline
         ? Math.max(1, Math.ceil((Date.parse(event.deadline) - Date.now()) / 1000))
         : undefined;
-    const ttlSeconds = event.kind === 'admin_payment_pending' ? 604_800 : remainingSeconds ?? 60;
+    const ttlSeconds = event.kind === 'admin_payment_pending' || event.kind === 'admin_ad_pending'
+        ? 604_800
+        : remainingSeconds ?? 60;
     const messageData = {
         kind: event.kind,
-        orderId: String(event.orderId),
         title: event.title,
         body: event.body
     };
+    if (event.orderId !== undefined)
+        messageData.orderId = String(event.orderId);
+    if (event.adId !== undefined)
+        messageData.adId = String(event.adId);
     if (event.serviceType)
         messageData.serviceType = event.serviceType;
     if (event.deadline)
@@ -166,11 +171,25 @@ const notifyAdminsOfPendingPayment = async (pedido) => {
     await sendToTargets(result.rows, {
         kind: 'admin_payment_pending',
         orderId: pedido.id,
-        title: 'Pago móvil por verificar',
-        body: `Pedido ${(0, orderCode_1.codigoPedido)(pedido.id)} · Revisa el abono en Banplus.`
+        title: `Pago ${pedido.metodoPago === 'binance' ? 'Binance Pay' : 'móvil'} por verificar`,
+        body: `Pedido ${(0, orderCode_1.codigoPedido)(pedido.id)} · Revisa el comprobante de ${pedido.metodoPago === 'binance' ? 'Binance Pay' : 'Pago Móvil'}.`
     });
 };
 exports.notifyAdminsOfPendingPayment = notifyAdminsOfPendingPayment;
+const notifyAdminsOfPendingAd = async (anuncio) => {
+    await (0, exports.ensurePushTargetsTable)();
+    const result = await db_1.pool.query(`SELECT d.token, d.platform
+     FROM notification_devices d
+     JOIN usuarios u ON u.id = d.user_id
+     WHERE u.es_admin = TRUE`);
+    await sendToTargets(result.rows, {
+        kind: 'admin_ad_pending',
+        adId: anuncio.id,
+        title: 'Nueva publicidad para revisar',
+        body: `${anuncio.businessName} envió un anuncio para aprobación.`
+    });
+};
+exports.notifyAdminsOfPendingAd = notifyAdminsOfPendingAd;
 const notifyDriverOfUpdate = async (driverId, orderId, title, body) => {
     await (0, exports.ensurePushTargetsTable)();
     const result = await db_1.pool.query('SELECT token, platform FROM notification_devices WHERE user_id = $1 AND disponible = TRUE', [driverId]);

@@ -18,6 +18,8 @@ import pagosRoutes from './routes/pagos';
 import reviewsRoutes from './routes/reviews';
 import mapsRoutes from './routes/maps';
 import advertisingRoutes from './routes/advertising';
+import businessRoutes from './routes/empresa';
+import campaignRoutes from './routes/campanas';
 import supportRoutes from './routes/support';
 
 const app = express();
@@ -35,6 +37,8 @@ app.use('/api/pagos', pagosRoutes);
 app.use('/api/reviews', reviewsRoutes);
 app.use('/api/maps', mapsRoutes);
 app.use('/api/anuncios', advertisingRoutes);
+app.use('/api/empresa', businessRoutes);
+app.use('/api/campanas', campaignRoutes);
 app.use('/api/soporte', supportRoutes);
 
 const server = http.createServer(app);

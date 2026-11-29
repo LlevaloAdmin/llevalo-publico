@@ -12,10 +12,13 @@ self.addEventListener('push', event => {
 
     const data = payload.data && typeof payload.data === 'object' ? payload.data : payload;
     const isAdminPayment = data?.kind === 'admin_payment_pending';
-    if (!data || (!isAdminPayment && data.kind !== 'driver_order' && data.kind !== 'driver_update')) return;
+    const isAdminAd = data?.kind === 'admin_ad_pending';
+    if (!data || (!isAdminPayment && !isAdminAd && data.kind !== 'driver_order' && data.kind !== 'driver_update')) return;
 
     const orderId = Number(data.orderId);
-    if (!Number.isSafeInteger(orderId) || orderId < 1) return;
+    const adId = Number(data.adId);
+    if (!isAdminAd && (!Number.isSafeInteger(orderId) || orderId < 1)) return;
+    if (isAdminAd && (!Number.isSafeInteger(adId) || adId < 1)) return;
 
     let body = typeof data.body === 'string' ? data.body : 'Abre Llévalo para revisar la actualización.';
     const isNewOrder = data.kind === 'driver_order';
@@ -35,17 +38,17 @@ self.addEventListener('push', event => {
         body,
         icon: '/logo.png',
         badge: '/logo.png',
-        tag: `${data.kind}-${orderId}`,
+        tag: `${data.kind}-${isAdminAd ? adId : orderId}`,
         renotify: true,
-        requireInteraction: isNewOrder || isAdminPayment,
-        vibrate: isNewOrder || isAdminPayment ? [160, 80, 160] : undefined,
+        requireInteraction: isNewOrder || isAdminPayment || isAdminAd,
+        vibrate: isNewOrder || isAdminPayment || isAdminAd ? [160, 80, 160] : undefined,
         actions: isNewOrder
           ? [
             { action: 'apply', title: 'Postularme' },
             { action: 'ignore', title: 'Ignorar' }
           ]
           : [],
-        data: { orderId, kind: data.kind }
+        data: { orderId, adId, kind: data.kind }
       }
     );
   })());
@@ -55,7 +58,9 @@ self.addEventListener('notificationclick', event => {
   const notification = event.notification;
   const data = notification.data || {};
   const orderId = Number(data.orderId);
+  const adId = Number(data.adId);
   const isAdminPayment = data.kind === 'admin_payment_pending';
+  const isAdminAd = data.kind === 'admin_ad_pending';
   const action = event.action === 'apply' ? 'apply' : event.action === 'ignore' ? 'ignore' : 'open';
   notification.close();
 
@@ -71,6 +76,11 @@ self.addEventListener('notificationclick', event => {
           type: 'admin-payment-notification-action',
           orderId: Number.isSafeInteger(orderId) ? orderId : null
         });
+      } else if (isAdminAd) {
+        client.postMessage({
+          type: 'admin-ad-notification-action',
+          adId: Number.isSafeInteger(adId) ? adId : null
+        });
       } else {
         client.postMessage({
           type: 'driver-notification-action',
@@ -82,8 +92,9 @@ self.addEventListener('notificationclick', event => {
     }
 
     const url = new URL('/', self.location.origin);
-    url.searchParams.set('notificationAction', isAdminPayment ? 'admin-payment' : action);
+    url.searchParams.set('notificationAction', isAdminPayment ? 'admin-payment' : isAdminAd ? 'admin-ad' : action);
     if (Number.isSafeInteger(orderId)) url.searchParams.set('orderId', String(orderId));
+    if (isAdminAd && Number.isSafeInteger(adId)) url.searchParams.set('adId', String(adId));
     await self.clients.openWindow(url.toString());
   })());
 });

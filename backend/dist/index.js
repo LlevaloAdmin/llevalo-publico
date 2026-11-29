@@ -21,6 +21,8 @@ const pagos_1 = __importDefault(require("./routes/pagos"));
 const reviews_1 = __importDefault(require("./routes/reviews"));
 const maps_1 = __importDefault(require("./routes/maps"));
 const advertising_1 = __importDefault(require("./routes/advertising"));
+const empresa_1 = __importDefault(require("./routes/empresa"));
+const campanas_1 = __importDefault(require("./routes/campanas"));
 const support_1 = __importDefault(require("./routes/support"));
 const app = (0, express_1.default)();
 app.set('trust proxy', config_1.TRUST_PROXY_HOPS);
@@ -37,6 +39,8 @@ app.use('/api/pagos', pagos_1.default);
 app.use('/api/reviews', reviews_1.default);
 app.use('/api/maps', maps_1.default);
 app.use('/api/anuncios', advertising_1.default);
+app.use('/api/empresa', empresa_1.default);
+app.use('/api/campanas', campanas_1.default);
 app.use('/api/soporte', support_1.default);
 const server = http_1.default.createServer(app);
 const io = new socket_io_1.Server(server, {

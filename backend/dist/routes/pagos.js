@@ -10,6 +10,7 @@ const activity_1 = require("../utils/activity");
 const pricing_1 = require("../utils/pricing");
 const pricingSettings_1 = require("../utils/pricingSettings");
 const pushNotifications_1 = require("../utils/pushNotifications");
+const campaigns_1 = require("../utils/campaigns");
 const router = (0, express_1.Router)();
 let tablasPagoListas = null;
 const asegurarTablasPago = () => {
@@ -40,14 +41,25 @@ router.get('/config', async (req, res) => {
         return res.status(401).json({ error: 'Sesión inválida.' });
     try {
         await asegurarTablasPago();
-        const config = await db_1.pool.query('SELECT banco, telefono, cedula, titular FROM configuracion_pago_movil WHERE id = 1');
+        const [config, binance, metodos] = await Promise.all([
+            db_1.pool.query('SELECT banco, telefono, cedula, titular FROM configuracion_pago_movil WHERE id = 1'),
+            db_1.pool.query('SELECT pay_id, email, qr_url FROM configuracion_binance WHERE id = 1'),
+            db_1.pool.query('SELECT metodo, activo FROM configuracion_metodos_pago ORDER BY metodo')
+        ]);
         const datos = config.rows[0] || {};
+        const datosBinance = binance.rows[0] || {};
         res.json({
+            metodos: Object.fromEntries(metodos.rows.map(row => [row.metodo, row.activo])),
             pagoMovil: {
                 banco: datos.banco || '',
                 telefono: datos.telefono || '',
                 cedula: datos.cedula || '',
                 titular: datos.titular || ''
+            },
+            binance: {
+                payId: datosBinance.pay_id || '',
+                email: datosBinance.email || '',
+                qrUrl: datosBinance.qr_url || ''
             }
         });
     }
@@ -112,7 +124,7 @@ router.get('/admin/pendientes', auth_1.requireAdmin, async (_req, res) => {
               p.referencia_pago, p.estado_pago, p.estado, p.creado_en
        FROM pedidos p
        JOIN usuarios u ON u.id = p.cliente_id
-       WHERE p.metodo_pago = 'pago_movil'
+       WHERE p.metodo_pago IN ('pago_movil', 'binance')
          AND ((p.estado_pago = 'pendiente' AND p.estado != 'cancelado')
               OR (p.estado_pago = 'reembolso_pendiente' AND p.estado = 'cancelado'))
        ORDER BY p.creado_en ASC`);
@@ -164,6 +176,95 @@ router.put('/admin/config', auth_1.requireAdmin, rateLimits_1.adminActionRateLim
         res.status(500).json({ error: 'No se pudieron guardar los datos de Pago Móvil.' });
     }
 });
+router.put('/admin/binance', auth_1.requireAdmin, rateLimits_1.adminActionRateLimit, async (req, res) => {
+    const payId = typeof req.body?.payId === 'string' ? req.body.payId.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const qrUrl = typeof req.body?.qrUrl === 'string' ? req.body.qrUrl.trim() : '';
+    let validQrUrl = '';
+    if (qrUrl) {
+        try {
+            const parsed = new URL(qrUrl);
+            if (parsed.protocol !== 'https:' || parsed.username || parsed.password)
+                throw new Error('URL inválida');
+            validQrUrl = parsed.toString();
+        }
+        catch {
+            res.status(400).json({ error: 'El enlace del QR de Binance debe ser una URL HTTPS válida.' });
+            return;
+        }
+    }
+    if (payId.length > 120 || email.length > 254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+        || validQrUrl.length > 2048) {
+        res.status(400).json({ error: 'Revisa el ID, correo y enlace QR de Binance Pay.' });
+        return;
+    }
+    if (!payId && !email && !validQrUrl) {
+        res.status(400).json({ error: 'Indica al menos el ID de Binance Pay, el correo o el enlace del QR.' });
+        return;
+    }
+    try {
+        await asegurarTablasPago();
+        await db_1.pool.query(`UPDATE configuracion_binance SET pay_id = $1, email = $2, qr_url = $3 WHERE id = 1`, [payId, email, validQrUrl]);
+        res.json({ binance: { payId, email, qrUrl: validQrUrl } });
+    }
+    catch (error) {
+        console.error('Error al guardar los datos de Binance Pay:', error);
+        res.status(500).json({ error: 'No se pudieron guardar los datos de Binance Pay.' });
+    }
+});
+router.put('/admin/metodos/:metodo', auth_1.requireAdmin, rateLimits_1.adminActionRateLimit, async (req, res) => {
+    const metodo = typeof req.params.metodo === 'string' ? req.params.metodo : '';
+    const activo = req.body?.activo;
+    if (!['pago_movil', 'binance'].includes(metodo) || typeof activo !== 'boolean') {
+        res.status(400).json({ error: 'El método o su estado no son válidos.' });
+        return;
+    }
+    let client = null;
+    try {
+        await asegurarTablasPago();
+        client = await db_1.pool.connect();
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(827341, 1)');
+        if (activo) {
+            const config = metodo === 'pago_movil'
+                ? await client.query(`SELECT 1 FROM configuracion_pago_movil
+           WHERE id = 1 AND banco <> '' AND telefono <> '' AND cedula <> '' AND titular <> ''`)
+                : await client.query(`SELECT 1 FROM configuracion_binance
+           WHERE id = 1 AND (pay_id <> '' OR email <> '' OR qr_url <> '')`);
+            if (config.rows.length === 0) {
+                await client.query('ROLLBACK');
+                res.status(409).json({ error: `Completa los datos de ${metodo === 'binance' ? 'Binance Pay' : 'Pago Móvil'} antes de activarlo.` });
+                return;
+            }
+        }
+        else {
+            const remaining = await client.query('SELECT COUNT(*)::integer AS total FROM configuracion_metodos_pago WHERE activo = TRUE AND metodo <> $1', [metodo]);
+            if (Number(remaining.rows[0]?.total ?? 0) < 1) {
+                await client.query('ROLLBACK');
+                res.status(409).json({ error: 'Debe quedar al menos un método de pago activo.' });
+                return;
+            }
+        }
+        await client.query(`UPDATE configuracion_metodos_pago SET activo = $2, actualizado_en = CURRENT_TIMESTAMP
+       WHERE metodo = $1`, [metodo, activo]);
+        await client.query('COMMIT');
+        res.json({ metodo, activo });
+    }
+    catch (error) {
+        console.error('Error al cambiar el estado de un método de pago:', error);
+        try {
+            if (client)
+                await client.query('ROLLBACK');
+        }
+        catch (rollbackError) {
+            console.error('Error al revertir el cambio de método de pago:', rollbackError);
+        }
+        res.status(500).json({ error: 'No se pudo actualizar el método de pago.' });
+    }
+    finally {
+        client?.release();
+    }
+});
 router.put('/admin/pedidos/:id', auth_1.requireAdmin, rateLimits_1.adminActionRateLimit, async (req, res) => {
     const adminId = req.authUser?.id;
     if (!adminId)
@@ -180,8 +281,8 @@ router.put('/admin/pedidos/:id', auth_1.requireAdmin, rateLimits_1.adminActionRa
         await asegurarTablasPago();
         client = await db_1.pool.connect();
         await client.query('BEGIN');
-        const pedido = await client.query(`SELECT id FROM pedidos
-       WHERE id = $1 AND metodo_pago = 'pago_movil'
+        const pedido = await client.query(`SELECT id, metodo_pago FROM pedidos
+       WHERE id = $1 AND metodo_pago IN ('pago_movil', 'binance')
          AND (($2 = FALSE AND estado_pago = 'pendiente' AND estado != 'cancelado')
               OR ($2 = TRUE AND estado_pago = 'reembolso_pendiente' AND estado = 'cancelado'))
        FOR UPDATE`, [id, accionReembolso]);
@@ -212,12 +313,13 @@ router.put('/admin/pedidos/:id', auth_1.requireAdmin, rateLimits_1.adminActionRa
                 : accion === 'rechazar' ? 'pago_rechazado'
                     : accion === 'reembolsar' ? 'reembolso_aprobado'
                         : 'reembolso_rechazado',
-            accion === 'aprobar' ? 'El administrador confirmó el pago móvil.'
+            accion === 'aprobar' ? `El administrador confirmó el pago de ${pedido.rows[0].metodo_pago === 'binance' ? 'Binance Pay' : 'Pago Móvil'}.`
                 : accion === 'rechazar' ? 'El administrador rechazó la referencia y canceló el pedido.'
-                    : accion === 'reembolsar' ? 'El administrador confirmó el reembolso del pago móvil.'
+                    : accion === 'reembolsar' ? `El administrador confirmó el reembolso de ${pedido.rows[0].metodo_pago === 'binance' ? 'Binance Pay' : 'Pago Móvil'}.`
                         : 'El administrador confirmó que no se recibió el pago.'
         ]);
         if (accion === 'rechazar') {
+            await (0, campaigns_1.liberarReservaCampana)(client, id);
             await client.query("UPDATE postulaciones SET estado = 'rechazado' WHERE pedido_id = $1 AND estado IN ('pendiente', 'aceptado')", [id]);
         }
         await client.query('COMMIT');

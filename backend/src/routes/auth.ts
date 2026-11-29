@@ -8,6 +8,7 @@ import { JWT_SECRET } from '../config';
 import { requireAdmin, requireAuth } from '../middleware/auth';
 import { adminActionRateLimit, emisionCorreoRateLimit, inicioSesionRateLimit, registroRateLimit } from '../middleware/rateLimits';
 import { asegurarTablasActividad, registrarActividad, registrarActividadDirecta } from '../utils/activity';
+import { asegurarTablasCampanas } from '../utils/campaigns';
 import { revocarSesionAutenticada, guardarSesionAutenticada } from '../utils/authSessions';
 import { JWT_AUDIENCE, JWT_ISSUER } from '../utils/authToken';
 import { enviarAvisoRechazoPostulacion, enviarInvitacionRepartidor, enviarVerificacionCorreo } from '../utils/email';
@@ -317,6 +318,7 @@ router.post('/register', emisionCorreoRateLimit, async (req: Request, res: Respo
   let userId = 0;
   try {
     await ensureOnboardingTables();
+    await asegurarTablasCampanas();
     const passwordHash = await bcrypt.hash(password, 10);
 
     await client.query('BEGIN');
@@ -333,8 +335,8 @@ router.post('/register', emisionCorreoRateLimit, async (req: Request, res: Respo
 
     const inserted = await client.query(
       `INSERT INTO usuarios
-       (nombre, email, telefono, password_hash, rol, cedula, correo_verificado, telefono_verificado, correo_verificacion_creado_en)
-       VALUES ($1, $2, $3, $4, 'cliente', $5, FALSE, FALSE, CURRENT_TIMESTAMP)
+       (nombre, email, telefono, password_hash, rol, cedula, correo_verificado, telefono_verificado, correo_verificacion_creado_en, cuenta_creada_en)
+       VALUES ($1, $2, $3, $4, 'cliente', $5, FALSE, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
        RETURNING id`,
       [nombre.trim(), emailNormalizado, telefono.trim(), passwordHash, cedulaNormalizada]
     );

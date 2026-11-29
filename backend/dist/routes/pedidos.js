@@ -47,6 +47,8 @@ const orderCode_1 = require("../utils/orderCode");
 const orderSearch_1 = require("../utils/orderSearch");
 const orderPrivacy_1 = require("../utils/orderPrivacy");
 const pushNotifications_1 = require("../utils/pushNotifications");
+const business_1 = require("../utils/business");
+const campaigns_1 = require("../utils/campaigns");
 const router = (0, express_1.Router)();
 const gzipAsync = (0, node_util_1.promisify)(node_zlib_1.gzip);
 const gunzipAsync = (0, node_util_1.promisify)(node_zlib_1.gunzip);
@@ -68,6 +70,8 @@ const parseChatMediaBody = (req, res, next) => {
 };
 const initTables = async () => {
     try {
+        await (0, business_1.asegurarTablasEmpresa)();
+        await (0, campaigns_1.asegurarTablasCampanas)();
         await db_1.pool.query(`
       CREATE TABLE IF NOT EXISTS pedidos (
         id SERIAL PRIMARY KEY,
@@ -93,9 +97,14 @@ const initTables = async () => {
         distancia_km DOUBLE PRECISION NOT NULL,
         tiempo_min INTEGER NOT NULL,
         tarifa NUMERIC(10, 2) NOT NULL,
+        tarifa_original NUMERIC(10,2) NOT NULL DEFAULT 0,
         metodo_pago VARCHAR(30) DEFAULT 'no_aplica',
         estado_pago VARCHAR(20) DEFAULT 'no_aplica',
         referencia_pago VARCHAR(100),
+        empresa_user_id INTEGER REFERENCES perfiles_empresa(usuario_id) ON DELETE SET NULL,
+        empresa_nombre VARCHAR(100),
+        campana_id INTEGER REFERENCES campanas(id) ON DELETE SET NULL,
+        descuento_campana NUMERIC(10,2) NOT NULL DEFAULT 0,
         pago_confirmado_por INTEGER,
         pago_confirmado_en TIMESTAMP,
         reembolso_confirmado_por INTEGER,
@@ -124,6 +133,12 @@ const initTables = async () => {
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS metodo_pago VARCHAR(30) DEFAULT 'no_aplica';
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS estado_pago VARCHAR(20) DEFAULT 'no_aplica';
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS referencia_pago VARCHAR(100);
+      ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS tarifa_original NUMERIC(10,2) NOT NULL DEFAULT 0;
+      ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS empresa_user_id INTEGER REFERENCES perfiles_empresa(usuario_id) ON DELETE SET NULL;
+      ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS empresa_nombre VARCHAR(100);
+      ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS campana_id INTEGER REFERENCES campanas(id) ON DELETE SET NULL;
+      ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS descuento_campana NUMERIC(10,2) NOT NULL DEFAULT 0;
+      UPDATE pedidos SET tarifa_original = tarifa WHERE tarifa_original = 0 AND tarifa > 0;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS pago_confirmado_por INTEGER;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS pago_confirmado_en TIMESTAMP;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS reembolso_confirmado_por INTEGER;
@@ -135,11 +150,11 @@ const initTables = async () => {
 
       UPDATE pedidos
       SET publicado_en = CASE
-        WHEN metodo_pago = 'pago_movil' THEN COALESCE(pago_confirmado_en, creado_en)
+        WHEN metodo_pago IN ('pago_movil', 'binance') THEN COALESCE(pago_confirmado_en, creado_en)
         ELSE creado_en
       END
       WHERE publicado_en IS NULL
-        AND (metodo_pago <> 'pago_movil' OR estado_pago = 'pagado');
+        AND (metodo_pago NOT IN ('pago_movil', 'binance') OR estado_pago = 'pagado');
 
       CREATE TABLE IF NOT EXISTS postulaciones (
         id SERIAL PRIMARY KEY,
@@ -172,6 +187,19 @@ const initTables = async () => {
         creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
 
+      CREATE TABLE IF NOT EXISTS redenciones_campana (
+        id BIGSERIAL PRIMARY KEY,
+        campana_id INTEGER NOT NULL REFERENCES campanas(id) ON DELETE CASCADE,
+        usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        pedido_id INTEGER NOT NULL UNIQUE REFERENCES pedidos(id) ON DELETE CASCADE,
+        descuento NUMERIC(10,2) NOT NULL CHECK (descuento >= 0),
+        estado VARCHAR(20) NOT NULL DEFAULT 'reservada' CHECK (estado IN ('reservada', 'completada', 'liberada')),
+        creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS redenciones_campana_usuario_idx
+        ON redenciones_campana(campana_id, usuario_id, estado);
+
       CREATE TABLE IF NOT EXISTS configuracion_pago_movil (
         id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
         banco VARCHAR(100) NOT NULL DEFAULT '',
@@ -180,6 +208,23 @@ const initTables = async () => {
         titular VARCHAR(120) NOT NULL DEFAULT ''
       );
       INSERT INTO configuracion_pago_movil (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+      CREATE TABLE IF NOT EXISTS configuracion_metodos_pago (
+        metodo VARCHAR(30) PRIMARY KEY,
+        activo BOOLEAN NOT NULL DEFAULT FALSE,
+        actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO configuracion_metodos_pago (metodo, activo)
+      VALUES ('pago_movil', TRUE), ('binance', FALSE)
+      ON CONFLICT (metodo) DO NOTHING;
+
+      CREATE TABLE IF NOT EXISTS configuracion_binance (
+        id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+        pay_id VARCHAR(120) NOT NULL DEFAULT '',
+        email VARCHAR(254) NOT NULL DEFAULT '',
+        qr_url TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO configuracion_binance (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
       CREATE TABLE IF NOT EXISTS chat_mensajes (
         id SERIAL PRIMARY KEY,
@@ -440,7 +485,7 @@ const expirarPedidoSiCorresponde = async (client, id) => {
         return false;
     const pedido = pedidoResult.rows[0];
     if (!(0, payments_1.solicitudExpirada)(pedido.publicado_en)
-        || (pedido.metodo_pago === 'pago_movil' && pedido.estado_pago !== 'pagado'))
+        || ((0, payments_1.metodoPagoRequiereRevisionManual)(pedido.metodo_pago) && pedido.estado_pago !== 'pagado'))
         return false;
     const postulacionPendiente = await client.query("SELECT id FROM postulaciones WHERE pedido_id = $1 AND estado = 'pendiente' LIMIT 1", [id]);
     if (postulacionPendiente.rows.length > 0)
@@ -452,6 +497,7 @@ const expirarPedidoSiCorresponde = async (client, id) => {
      RETURNING id`, [id, nuevoEstadoPago]);
     if (cancelado.rowCount === 0)
         return false;
+    await (0, campaigns_1.liberarReservaCampana)(client, id);
     if (pedido.metodo_pago === 'saldo_corporativo' && nuevoEstadoPago === 'reembolsado') {
         const saldo = await client.query(`INSERT INTO saldos_corporativos (cliente_id, saldo)
        VALUES ($1, $2)
@@ -464,8 +510,8 @@ const expirarPedidoSiCorresponde = async (client, id) => {
     }
     const detalle = pedido.metodo_pago === 'saldo_corporativo' && nuevoEstadoPago === 'reembolsado'
         ? 'No hubo postulaciones en 60 segundos; el saldo anterior quedó registrado para conciliación manual.'
-        : pedido.metodo_pago === 'pago_movil' && nuevoEstadoPago === 'reembolso_pendiente'
-            ? 'No hubo postulaciones en 60 segundos; el pago móvil quedó pendiente de verificación para reembolso.'
+        : (0, payments_1.metodoPagoRequiereRevisionManual)(pedido.metodo_pago) && nuevoEstadoPago === 'reembolso_pendiente'
+            ? 'No hubo postulaciones en 60 segundos; el pago quedó pendiente de verificación para reembolso.'
             : 'No hubo postulaciones en 60 segundos y el pedido se canceló automáticamente.';
     await client.query(`INSERT INTO historial_pagos
      (pedido_id, actor_rol, accion, metodo_pago, estado_pago, monto, referencia_pago, detalle)
@@ -488,7 +534,7 @@ const procesarPedidosExpirados = async () => {
        WHERE p.estado IN ('pendiente', 'postulado')
          AND p.publicado_en IS NOT NULL
          AND p.publicado_en <= CURRENT_TIMESTAMP - INTERVAL '60 seconds'
-         AND (p.metodo_pago <> 'pago_movil' OR p.estado_pago = 'pagado')
+         AND (p.metodo_pago NOT IN ('pago_movil', 'binance') OR p.estado_pago = 'pagado')
          AND NOT EXISTS (
            SELECT 1 FROM postulaciones po
            WHERE po.pedido_id = p.id AND po.estado = 'pendiente'
@@ -524,18 +570,26 @@ router.post('/', (0, auth_1.requireRole)('cliente'), async (req, res) => {
     const authUser = req.authUser;
     if (!authUser)
         return res.status(401).json({ error: 'Sesión inválida.' });
-    const { cliente_foto, tipo_servicio, descripcion, origen_texto, origen_lat, origen_lon, destino_texto, destino_lat, destino_lon, distancia_km, tiempo_min, tarifa, metodo_pago, referencia_pago } = req.body ?? {};
-    const origenLat = Number(origen_lat);
-    const origenLon = Number(origen_lon);
-    const destinoLat = Number(destino_lat);
-    const destinoLon = Number(destino_lon);
+    const { cliente_foto, tipo_servicio, descripcion, origen_texto, origen_lat, origen_lon, destino_texto, destino_lat, destino_lon, distancia_km, tiempo_min, tarifa, metodo_pago, referencia_pago, empresa_ubicacion_en, campana_id } = req.body ?? {};
+    let origenTexto = typeof origen_texto === 'string' ? origen_texto.trim() : '';
+    let origenLat = Number(origen_lat);
+    let origenLon = Number(origen_lon);
+    let destinoTexto = typeof destino_texto === 'string' ? destino_texto.trim() : '';
+    let destinoLat = Number(destino_lat);
+    let destinoLon = Number(destino_lon);
     const distancia = Number(distancia_km);
     const tiempo = Number(tiempo_min);
     const montoSolicitado = Number(tarifa);
     const serviciosPermitidos = ['envios', 'viajes', 'comida', 'mercado', 'mandados'];
-    const metodosPagoPermitidos = ['pago_movil'];
-    const metodoPago = metodo_pago;
+    const metodosPagoPermitidos = ['pago_movil', 'binance'];
+    let metodoPago = metodo_pago;
     const referenciaPago = typeof referencia_pago === 'string' ? referencia_pago.trim() : '';
+    const campanaId = campana_id === undefined || campana_id === null || campana_id === ''
+        ? null
+        : Number(campana_id);
+    const ubicacionEmpresa = empresa_ubicacion_en === 'origen' || empresa_ubicacion_en === 'destino'
+        ? empresa_ubicacion_en
+        : null;
     let tarifas;
     try {
         tarifas = await (0, pricingSettings_1.obtenerConfiguracionTarifas)();
@@ -547,8 +601,8 @@ router.post('/', (0, auth_1.requireRole)('cliente'), async (req, res) => {
     const montoCalculado = (0, pricing_1.calcularTarifa)(tipo_servicio, distancia, tarifas);
     if (!serviciosPermitidos.includes(tipo_servicio)
         || typeof descripcion !== 'string' || !descripcion.trim() || descripcion.length > 500
-        || typeof origen_texto !== 'string' || !origen_texto.trim() || origen_texto.length > 300
-        || typeof destino_texto !== 'string' || !destino_texto.trim() || destino_texto.length > 300
+        || !origenTexto || origenTexto.length > 300
+        || !destinoTexto || destinoTexto.length > 300
         || !Number.isFinite(origenLat) || origenLat < -90 || origenLat > 90
         || !Number.isFinite(origenLon) || origenLon < -180 || origenLon > 180
         || !Number.isFinite(destinoLat) || destinoLat < -90 || destinoLat > 90
@@ -558,54 +612,154 @@ router.post('/', (0, auth_1.requireRole)('cliente'), async (req, res) => {
         || !Number.isFinite(montoSolicitado) || Math.abs(montoSolicitado - montoCalculado) > 0.01
         || montoCalculado > 10000
         || !metodosPagoPermitidos.includes(metodoPago)
-        || (metodoPago === 'pago_movil' && !(0, payments_1.referenciaPagoValida)(referenciaPago))) {
+        || (campanaId !== null && (!Number.isSafeInteger(campanaId) || campanaId <= 0))
+        || (empresa_ubicacion_en !== undefined && empresa_ubicacion_en !== null && !ubicacionEmpresa)) {
         return res.status(400).json({ error: 'Los datos del pedido o de la ruta no son válidos.' });
     }
-    const estadoPago = 'pendiente';
+    let estadoPago = 'pendiente';
     let client = null;
     try {
         await exports.tablasPedidosListas;
         client = await db_1.pool.connect();
         await client.query('BEGIN');
-        const cliente = await client.query('SELECT nombre FROM usuarios WHERE id = $1 AND (rol = $2 OR es_admin = TRUE)', [authUser.id, 'cliente']);
+        const cliente = await client.query('SELECT nombre, cuenta_creada_en FROM usuarios WHERE id = $1 AND (rol = $2 OR es_admin = TRUE)', [authUser.id, 'cliente']);
         if (cliente.rows.length === 0) {
             await client.query('ROLLBACK');
             return res.status(401).json({ error: 'La cuenta de cliente ya no está disponible.' });
         }
-        if (metodoPago === 'pago_movil') {
-            const datosPago = await client.query(`SELECT banco, telefono, cedula, titular FROM configuracion_pago_movil WHERE id = 1`);
-            const config = datosPago.rows[0];
-            if (!config || !config.banco || !config.telefono || !config.cedula || !config.titular) {
+        let empresaUserId = null;
+        let empresaNombre = null;
+        if (ubicacionEmpresa) {
+            const empresa = await client.query(`SELECT usuario_id, nombre_empresa, direccion, lat, lon
+         FROM perfiles_empresa WHERE usuario_id = $1 AND activo = TRUE FOR SHARE`, [authUser.id]);
+            const perfil = empresa.rows[0];
+            if (!perfil || !perfil.nombre_empresa || !perfil.direccion
+                || !Number.isFinite(Number(perfil.lat)) || !Number.isFinite(Number(perfil.lon))) {
                 await client.query('ROLLBACK');
-                return res.status(409).json({ error: 'Pago Móvil todavía no está configurado por Llévalo.' });
+                return res.status(409).json({ error: 'Completa y guarda primero la ubicación de tu empresa.' });
+            }
+            empresaUserId = Number(perfil.usuario_id);
+            empresaNombre = perfil.nombre_empresa;
+            if (ubicacionEmpresa === 'origen') {
+                origenTexto = perfil.direccion;
+                origenLat = Number(perfil.lat);
+                origenLon = Number(perfil.lon);
+            }
+            else {
+                destinoTexto = perfil.direccion;
+                destinoLat = Number(perfil.lat);
+                destinoLon = Number(perfil.lon);
+            }
+        }
+        let descuentoCampana = 0;
+        let campanaUsada = null;
+        let montoCliente = montoCalculado;
+        if (campanaId !== null) {
+            const campaignResult = await client.query(`SELECT * FROM campanas
+         WHERE id = $1 AND activa = TRUE
+           AND (inicio_en IS NULL OR inicio_en <= CURRENT_TIMESTAMP)
+           AND (fin_en IS NULL OR fin_en > CURRENT_TIMESTAMP)
+         FOR UPDATE`, [campanaId]);
+            campanaUsada = campaignResult.rows[0] ?? null;
+            if (!campanaUsada || campanaUsada.beneficio === 'banner'
+                || Number(campanaUsada.presupuesto_disponible) <= 0
+                || (campanaUsada.solo_cuentas_nuevas
+                    && new Date(cliente.rows[0].cuenta_creada_en).getTime() < new Date(campanaUsada.creado_en).getTime())
+                || (campanaUsada.servicio !== 'all'
+                    && campanaUsada.servicio !== (tipo_servicio === 'viajes' ? 'viajes' : 'envios'))
+                || (campanaUsada.requiere_san_diego && (!(0, business_1.puntoEnSanDiego)(origenLat, origenLon)
+                    || !(0, business_1.puntoEnSanDiego)(destinoLat, destinoLon)))) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ error: 'Esta promoción no está disponible para esta solicitud o ubicación.' });
+            }
+            const perfilEmpresa = await client.query('SELECT 1 FROM perfiles_empresa WHERE usuario_id = $1 AND activo = TRUE', [authUser.id]);
+            if ((campanaUsada.audiencia === 'businesses' && perfilEmpresa.rows.length === 0)
+                || (campanaUsada.audiencia === 'customers' && perfilEmpresa.rows.length > 0)) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ error: 'Esta promoción no está disponible para el tipo de cuenta.' });
+            }
+            const usos = await client.query(`SELECT COUNT(*)::integer AS total FROM redenciones_campana
+         WHERE campana_id = $1 AND usuario_id = $2 AND estado IN ('reservada', 'completada')`, [campanaId, authUser.id]);
+            if (Number(usos.rows[0]?.total ?? 0) >= campanaUsada.usos_por_cuenta) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ error: 'Ya utilizaste todos los usos disponibles de esta promoción.' });
+            }
+            descuentoCampana = (0, campaigns_1.calcularDescuentoCampana)(campanaUsada, montoCalculado);
+            if (descuentoCampana <= 0 || descuentoCampana > Number(campanaUsada.presupuesto_disponible)) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ error: 'La promoción se quedó sin presupuesto disponible.' });
+            }
+            await client.query(`UPDATE campanas SET presupuesto_disponible = presupuesto_disponible - $2,
+          actualizado_en = CURRENT_TIMESTAMP WHERE id = $1`, [campanaId, descuentoCampana]);
+            montoCliente = Number((montoCalculado - descuentoCampana).toFixed(2));
+            if (montoCliente === 0) {
+                metodoPago = 'campana';
+                estadoPago = 'pagado';
+            }
+        }
+        if (montoCliente > 0) {
+            if (!metodosPagoPermitidos.includes(metodoPago)
+                || ((0, payments_1.metodoPagoRequiereRevisionManual)(metodoPago) && !(0, payments_1.referenciaPagoValida)(referenciaPago, metodoPago))) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Ingresa una referencia válida para el método de pago elegido.' });
+            }
+            const metodoActivo = await client.query('SELECT activo FROM configuracion_metodos_pago WHERE metodo = $1 FOR SHARE', [metodoPago]);
+            if (!metodoActivo.rows[0]?.activo) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ error: 'Este método de pago está desactivado. Elige otro método.' });
+            }
+            if (metodoPago === 'pago_movil') {
+                const datosPago = await client.query(`SELECT banco, telefono, cedula, titular FROM configuracion_pago_movil WHERE id = 1`);
+                const config = datosPago.rows[0];
+                if (!config || !config.banco || !config.telefono || !config.cedula || !config.titular) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ error: 'Pago Móvil todavía no está configurado por Llévalo.' });
+                }
+            }
+            else if (metodoPago === 'binance') {
+                const datosBinance = await client.query('SELECT pay_id, email, qr_url FROM configuracion_binance WHERE id = 1');
+                const config = datosBinance.rows[0];
+                if (!config || (!config.pay_id && !config.email && !config.qr_url)) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ error: 'Binance Pay todavía no está configurado por Llévalo.' });
+                }
             }
         }
         const result = await client.query(`INSERT INTO pedidos
-      (cliente_id, cliente_nombre, cliente_cedula, cliente_foto, tipo_servicio, descripcion, origen_texto, origen_lat, origen_lon, destino_texto, destino_lat, destino_lon, distancia_km, tiempo_min, tarifa, metodo_pago, estado_pago, referencia_pago, pago_confirmado_por, pago_confirmado_en, estado, publicado_en)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-              $19::integer,
-              CASE WHEN $20 THEN CURRENT_TIMESTAMP ELSE NULL END, 'pendiente',
-              CASE WHEN $16::varchar = 'pago_movil' THEN NULL ELSE CURRENT_TIMESTAMP END)
+      (cliente_id, cliente_nombre, cliente_cedula, cliente_foto, tipo_servicio, descripcion,
+       origen_texto, origen_lat, origen_lon, destino_texto, destino_lat, destino_lon,
+       distancia_km, tiempo_min, tarifa, tarifa_original, metodo_pago, estado_pago, referencia_pago,
+       empresa_user_id, empresa_nombre, pago_confirmado_por, pago_confirmado_en, campana_id, descuento_campana,
+       estado, publicado_en)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+              $17, $18, $19, $20, $21, $22::integer,
+              CASE WHEN $23 THEN CURRENT_TIMESTAMP ELSE NULL END, $24, $25, 'pendiente',
+              CASE WHEN $17::varchar IN ('pago_movil', 'binance') THEN NULL ELSE CURRENT_TIMESTAMP END)
       RETURNING *`, [
             authUser.id, cliente.rows[0].nombre,
             null,
             typeof cliente_foto === 'string' ? cliente_foto : '',
-            tipo_servicio, descripcion.trim(), origen_texto.trim(), origenLat, origenLon,
-            destino_texto.trim(), destinoLat, destinoLon, distancia, tiempo, montoCalculado,
+            tipo_servicio, descripcion.trim(), origenTexto, origenLat, origenLon,
+            destinoTexto, destinoLat, destinoLon, distancia, tiempo, montoCliente, montoCalculado,
             metodoPago, estadoPago, referenciaPago || null,
-            null, false
+            empresaUserId, empresaNombre, null, metodoPago === 'campana',
+            campanaUsada?.id ?? null, descuentoCampana
         ]);
-        if (metodoPago === 'pago_movil') {
+        if (campanaUsada) {
+            await client.query(`INSERT INTO redenciones_campana (campana_id, usuario_id, pedido_id, descuento)
+         VALUES ($1, $2, $3, $4)`, [campanaUsada.id, authUser.id, result.rows[0].id, descuentoCampana]);
+        }
+        if ((0, payments_1.metodoPagoRequiereRevisionManual)(metodoPago)) {
             await client.query(`INSERT INTO historial_pagos
          (pedido_id, actor_id, actor_rol, accion, metodo_pago, estado_pago, monto, referencia_pago, detalle)
          VALUES ($1, $2, 'cliente', $3, $4, $5, $6, $7, $8)`, [
                 result.rows[0].id, authUser.id,
                 'referencia_enviada',
-                metodoPago, estadoPago, montoCalculado, referenciaPago || null,
-                'El cliente envió una referencia para revisión.'
+                metodoPago, estadoPago, montoCliente, referenciaPago || null,
+                `El cliente envió una referencia de ${metodoPago === 'binance' ? 'Binance Pay' : 'Pago Móvil'} para revisión.`
             ]);
         }
-        await (0, activity_1.registrarActividad)(client, authUser.id, authUser.rol, 'pedido_creado', `Creó ${tipo_servicio === 'viajes' ? 'un viaje' : 'un envío'} por $${montoCalculado.toFixed(2)} con ${metodoPago}. ${origen_texto.trim()} → ${destino_texto.trim()}.`, Number(result.rows[0].id));
+        await (0, activity_1.registrarActividad)(client, authUser.id, authUser.rol, 'pedido_creado', `Creó ${tipo_servicio === 'viajes' ? 'un viaje' : 'un envío'} por $${montoCliente.toFixed(2)}${descuentoCampana > 0 ? ` (descuento $${descuentoCampana.toFixed(2)})` : ''} con ${metodoPago}${empresaNombre ? ` para ${empresaNombre}` : ''}. ${origenTexto} → ${destinoTexto}.`, Number(result.rows[0].id));
         await client.query('COMMIT');
         const pedidoCreado = result.rows[0];
         if (pedidoCreado.publicado_en) {
@@ -613,10 +767,11 @@ router.post('/', (0, auth_1.requireRole)('cliente'), async (req, res) => {
                 console.error('No se pudo notificar a los repartidores sobre el nuevo pedido:', error);
             });
         }
-        if (metodoPago === 'pago_movil' && referenciaPago) {
+        if ((0, payments_1.metodoPagoRequiereRevisionManual)(metodoPago) && referenciaPago) {
             void (0, pushNotifications_1.notifyAdminsOfPendingPayment)({
                 id: Number(pedidoCreado.id),
-                clienteId: authUser.id
+                clienteId: authUser.id,
+                metodoPago
             }).catch(error => {
                 console.error('No se pudo notificar a los administradores sobre el pago pendiente:', error);
             });
@@ -694,9 +849,9 @@ router.get('/', async (req, res) => {
                 OR (motivo_cancelacion IN ('sin_repartidor', 'repartidor_cancelado')
                     AND creado_en >= CURRENT_TIMESTAMP - INTERVAL '10 minutes'))
          ORDER BY creado_en DESC`, [authUser.id])
-            : await db_1.pool.query(`SELECT id, cliente_id, cliente_nombre, tipo_servicio, descripcion,
+            : await db_1.pool.query(`SELECT id, cliente_id, cliente_nombre, empresa_nombre, tipo_servicio, descripcion,
                 origen_texto, origen_lat, origen_lon, destino_texto, destino_lat, destino_lon,
-                distancia_km, tiempo_min, tarifa, metodo_pago, estado_pago, estado, repartidor_id, repartidor_nombre,
+                distancia_km, tiempo_min, tarifa_original AS tarifa, metodo_pago, estado_pago, estado, repartidor_id, repartidor_nombre,
                 repartidor_vehiculo, repartidor_placa, repartidor_foto, repartidor_vehiculo_foto,
                 repartidor_calificacion, repartidor_lat, repartidor_lon, creado_en, publicado_en,
                 iniciado_en, completado_en
@@ -762,7 +917,7 @@ router.post('/:id/postular', (0, auth_1.requireRole)('repartidor'), async (req, 
             return res.status(409).json({ error: 'Este pedido ya no acepta postulaciones.' });
         }
         if (!pedido.rows[0].publicado_en
-            || (pedido.rows[0].metodo_pago === 'pago_movil' && pedido.rows[0].estado_pago !== 'pagado')) {
+            || ((0, payments_1.metodoPagoRequiereRevisionManual)(pedido.rows[0].metodo_pago) && pedido.rows[0].estado_pago !== 'pagado')) {
             await client.query('ROLLBACK');
             return res.status(409).json({ error: 'Este pedido todavía no está publicado en el radar.' });
         }
@@ -1065,6 +1220,7 @@ router.put('/:id/estado', async (req, res) => {
             const cancelado = await client.query(`UPDATE pedidos SET estado = 'cancelado', estado_pago = $3, motivo_cancelacion = 'cliente_cancelado'
          WHERE id = $1 AND cliente_id = $2
          RETURNING *`, [id, authUser.id, nuevoEstadoPago]);
+            await (0, campaigns_1.liberarReservaCampana)(client, id);
             await client.query("UPDATE postulaciones SET estado = 'rechazado' WHERE pedido_id = $1 AND estado IN ('pendiente', 'aceptado')", [id]);
             if (cancelado.rows[0].metodo_pago === 'saldo_corporativo' && cancelado.rows[0].estado_pago === 'reembolsado') {
                 const saldo = await client.query(`INSERT INTO saldos_corporativos (cliente_id, saldo)
@@ -1132,6 +1288,7 @@ router.put('/:id/estado', async (req, res) => {
          SET estado = 'cancelado', estado_pago = $2, motivo_cancelacion = 'repartidor_cancelado'
          WHERE id = $1
          RETURNING *`, [id, nuevoEstadoPago]);
+            await (0, campaigns_1.liberarReservaCampana)(client, id);
             await client.query("UPDATE postulaciones SET estado = 'rechazado' WHERE pedido_id = $1 AND estado IN ('pendiente', 'aceptado')", [id]);
             if (pedido.metodo_pago === 'saldo_corporativo' && nuevoEstadoPago === 'reembolsado') {
                 const saldo = await client.query(`INSERT INTO saldos_corporativos (cliente_id, saldo)
@@ -1253,6 +1410,7 @@ router.put('/:id/estado', async (req, res) => {
                 return res.status(409).json({ error: 'El pedido no existe o no admite ese cambio de estado.' });
             }
             const pedido = resultado.rows[0];
+            await (0, campaigns_1.completarReservaCampana)(client, id);
             await crearArchivoChatAdmin(client, pedido);
             await (0, activity_1.registrarActividad)(client, authUser.id, authUser.rol, 'pedido_completado', `Completó el pedido ${(0, orderCode_1.codigoPedido)(id)} (${pedido.tipo_servicio}) por $${pedido.tarifa}.`, id);
             await client.query('COMMIT');

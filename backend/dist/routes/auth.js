@@ -13,6 +13,7 @@ const config_1 = require("../config");
 const auth_1 = require("../middleware/auth");
 const rateLimits_1 = require("../middleware/rateLimits");
 const activity_1 = require("../utils/activity");
+const campaigns_1 = require("../utils/campaigns");
 const authSessions_1 = require("../utils/authSessions");
 const authToken_1 = require("../utils/authToken");
 const email_1 = require("../utils/email");
@@ -239,6 +240,7 @@ router.post('/register', rateLimits_1.emisionCorreoRateLimit, async (req, res) =
     let userId = 0;
     try {
         await ensureOnboardingTables();
+        await (0, campaigns_1.asegurarTablasCampanas)();
         const passwordHash = await bcryptjs_1.default.hash(password, 10);
         await client.query('BEGIN');
         await bloquearIdentificadores(client, emailNormalizado, telefono, cedulaNormalizada);
@@ -252,8 +254,8 @@ router.post('/register', rateLimits_1.emisionCorreoRateLimit, async (req, res) =
             return res.status(409).json({ error: mensajeDuplicado('postulacion') });
         }
         const inserted = await client.query(`INSERT INTO usuarios
-       (nombre, email, telefono, password_hash, rol, cedula, correo_verificado, telefono_verificado, correo_verificacion_creado_en)
-       VALUES ($1, $2, $3, $4, 'cliente', $5, FALSE, FALSE, CURRENT_TIMESTAMP)
+       (nombre, email, telefono, password_hash, rol, cedula, correo_verificado, telefono_verificado, correo_verificacion_creado_en, cuenta_creada_en)
+       VALUES ($1, $2, $3, $4, 'cliente', $5, FALSE, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
        RETURNING id`, [nombre.trim(), emailNormalizado, telefono.trim(), passwordHash, cedulaNormalizada]);
         userId = Number(inserted.rows[0].id);
         const codigoCorreo = (0, secureTokens_1.crearCodigoVerificacion)();

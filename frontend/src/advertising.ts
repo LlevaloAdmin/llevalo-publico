@@ -7,7 +7,11 @@ export interface AnuncioPublicitario {
   formato: FormatoAnuncio;
   ajuste: AjusteAnuncio;
   actualizadoEn: string;
-  imagenUrl: string;
+  imagenUrl: string | null;
+  empresaUsuarioId?: number | null;
+  empresaNombre?: string | null;
+  estado?: 'en_revision' | 'aprobado' | 'rechazado';
+  notaRevision?: string | null;
 }
 
 export type FormatoAnuncio = 'square' | 'card' | 'banner';
