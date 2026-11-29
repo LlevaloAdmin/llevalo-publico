@@ -8,7 +8,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { registerWebPushToken } from './firebasePush';
 import { loadGoogleMaps, mensajeErrorGoogleMaps } from './googleMaps';
-import { parseGoogleMapsLocationInput } from './googleMapsLink';
+import { extraerTextoGoogleMapsCompartido, parseGoogleMapsLocationInput } from './googleMapsLink';
 import {
   clearAllDriverNotifications,
   clearDriverOrderNotification,
@@ -97,6 +97,9 @@ const medirDistanciaMetros = (
   const deltaLng = (primera.lng - segunda.lng) * 111_320 * Math.cos(segunda.lat * Math.PI / 180);
   return Math.hypot(deltaLat, deltaLng);
 };
+
+const formatearCoordenadasPrecisas = (lat: number, lng: number) =>
+  `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
 
 const etiquetaDuracion = (segundos?: number | null) => {
   if (segundos === undefined || segundos === null || !Number.isFinite(segundos)) return 'No disponible';
@@ -540,6 +543,14 @@ export default function App() {
   const historialNavegacionRef = useRef<Tab[]>([]);
   const [serviceType, setServiceType] = useState<TipoServicio>('envios');
   const [pasoSolicitud, setPasoSolicitud] = useState<'tipo' | 'ruta' | 'pago' | null>(null);
+  const [ubicacionCompartidaPendiente, setUbicacionCompartidaPendiente] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const parametros = new URLSearchParams(window.location.search);
+    const compartido = parametros.get('shareText')
+      || parametros.get('mapsUrl')
+      || parametros.get('llevaloLocation');
+    return compartido ? extraerTextoGoogleMapsCompartido(compartido) : null;
+  });
   
   const [preferenciaTema, setPreferenciaTema] = useState<PreferenciaTema>(() => {
     const stored = localStorage.getItem('llevalo_theme_preference');
@@ -1134,14 +1145,14 @@ export default function App() {
     try {
       const nombreLugar = await obtenerDireccionGoogle({ lat, lng });
       if (controller.signal.aborted) return;
-      const nombreFinal = nombreLugar || 'Ubicación seleccionada';
+      const nombreFinal = `${nombreLugar || 'Ubicación seleccionada'} · ${formatearCoordenadasPrecisas(lat, lng)}`;
 
       if (tipo === 'origen') setOrigenInput(nombreFinal);
       else setDestinoInput(nombreFinal);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       console.error('Error obteniendo la dirección de las coordenadas:', error);
-      const fallback = 'Ubicación seleccionada';
+      const fallback = `Ubicación seleccionada · ${formatearCoordenadasPrecisas(lat, lng)}`;
       if (tipo === 'origen') setOrigenInput(fallback);
       else setDestinoInput(fallback);
     } finally {
@@ -1205,14 +1216,15 @@ export default function App() {
           try {
             const direccion = await obtenerDireccionGoogle(ubicacion);
             if (controller.signal.aborted) return;
-            const nombre = direccion || 'Ubicación actual';
+            const nombre = `${direccion || 'Mi ubicación'} · ${formatearCoordenadasPrecisas(ubicacion.lat, ubicacion.lng)}`;
             if (objetivoActual === 'origen') setOrigenInput(nombre);
             else setDestinoInput(nombre);
           } catch (error) {
             if (error instanceof DOMException && error.name === 'AbortError') return;
             console.error('No se pudo identificar el sector cercano con Google Geocoding:', error);
-            if (objetivoActual === 'origen') setOrigenInput('Ubicación actual');
-            else setDestinoInput('Ubicación actual');
+            const nombre = `Mi ubicación · ${formatearCoordenadasPrecisas(ubicacion.lat, ubicacion.lng)}`;
+            if (objetivoActual === 'origen') setOrigenInput(nombre);
+            else setDestinoInput(nombre);
           }
         })();
       }
@@ -1375,6 +1387,19 @@ export default function App() {
       }
     }, 500);
   };
+
+  useEffect(() => {
+    if (!ubicacionCompartidaPendiente || !usuario || usuario.rol !== 'cliente') return;
+
+    const ubicacion = ubicacionCompartidaPendiente;
+    // oxlint-disable-next-line react/set-state-in-effect
+    setUbicacionCompartidaPendiente(null);
+    setActiveTab('cliente');
+    setPasoSolicitud('tipo');
+    window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
+    buscarDireccionGeocoding(ubicacion, 'destino');
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [ubicacionCompartidaPendiente, usuario]);
 
   const buscarLugaresPorTexto = async (consulta: string, tipo: 'origen' | 'destino') => {
     const texto = consulta.trim();
@@ -4748,11 +4773,31 @@ export default function App() {
                       <p><strong>Cliente:</strong> {pedidoAsignadoRepartidor.cliente_nombre}</p>
                       {pedidoAsignadoRepartidor.metodo_pago && pedidoAsignadoRepartidor.metodo_pago !== 'no_aplica' && <p><strong>Pago:</strong> {etiquetaMetodoPago(pedidoAsignadoRepartidor.metodo_pago)} · {pedidoAsignadoRepartidor.estado_pago === 'pagado' ? 'Confirmado' : pedidoAsignadoRepartidor.metodo_pago === 'efectivo' ? 'Pendiente en punto A' : 'Pendiente de revisión'}</p>}
                       <p><strong>Descripción:</strong> {pedidoAsignadoRepartidor.descripcion}</p>
-                      <p><strong>Origen (Punto A):</strong> {pedidoAsignadoRepartidor.origen_texto}</p>
-                      <p><strong>Destino (Punto B):</strong> {pedidoAsignadoRepartidor.destino_texto}</p>
+                      <p><strong>Origen (Punto A):</strong> {pedidoAsignadoRepartidor.origen_texto} · {formatearCoordenadasPrecisas(pedidoAsignadoRepartidor.origen_lat, pedidoAsignadoRepartidor.origen_lon)}</p>
+                      <p><strong>Destino (Punto B):</strong> {pedidoAsignadoRepartidor.destino_texto} · {formatearCoordenadasPrecisas(pedidoAsignadoRepartidor.destino_lat, pedidoAsignadoRepartidor.destino_lon)}</p>
                     </div>
                     <button type="button" onClick={() => void abrirPerfilPublico(pedidoAsignadoRepartidor.id, pedidoAsignadoRepartidor.cliente_id)} className="rounded-xl border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-600 transition hover:border-orange-300 hover:text-[#FF5722] dark:border-slate-700 dark:text-slate-300">
                       Ver perfil y reputación del cliente
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const origen = coordsUsuarioGPS
+                          ? `${coordsUsuarioGPS.lat},${coordsUsuarioGPS.lng}`
+                          : `${pedidoAsignadoRepartidor.origen_lat},${pedidoAsignadoRepartidor.origen_lon}`;
+                        const destino = pedidoAsignadoRepartidor.estado === 'aceptado'
+                          ? `${pedidoAsignadoRepartidor.origen_lat},${pedidoAsignadoRepartidor.origen_lon}`
+                          : `${pedidoAsignadoRepartidor.destino_lat},${pedidoAsignadoRepartidor.destino_lon}`;
+                        const url = new URL('https://www.google.com/maps/dir/');
+                        url.searchParams.set('api', '1');
+                        url.searchParams.set('origin', origen);
+                        url.searchParams.set('destination', destino);
+                        url.searchParams.set('travelmode', 'driving');
+                        window.open(url.toString(), '_blank', 'noopener,noreferrer');
+                      }}
+                      className="rounded-xl border border-[#FF5722]/30 px-3 py-2 text-[11px] font-bold text-[#FF5722] transition hover:bg-orange-50 dark:hover:bg-orange-950/30"
+                    >
+                      Abrir ruta en Google Maps
                     </button>
                     {mensajeNavegacion && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-[11px] font-semibold text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">{mensajeNavegacion}</p>}
 
@@ -4817,8 +4862,8 @@ export default function App() {
                             </div>
 
                             <p className="text-xs font-bold">{p.descripcion}</p>
-                            <p className="text-[11px] text-slate-500"><strong>Origen:</strong> {p.origen_texto}</p>
-                            <p className="text-[11px] text-slate-500"><strong>Destino:</strong> {p.destino_texto}</p>
+                            <p className="text-[11px] text-slate-500"><strong>Origen:</strong> {p.origen_texto} · {formatearCoordenadasPrecisas(p.origen_lat, p.origen_lon)}</p>
+                            <p className="text-[11px] text-slate-500"><strong>Destino:</strong> {p.destino_texto} · {formatearCoordenadasPrecisas(p.destino_lat, p.destino_lon)}</p>
                             <button type="button" onClick={() => void abrirPerfilPublico(p.id, p.cliente_id)} className="rounded-xl border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 transition hover:border-orange-300 hover:text-[#FF5722] dark:border-slate-700 dark:text-slate-300">
                               Ver perfil del cliente
                             </button>
@@ -5423,7 +5468,11 @@ export default function App() {
                           <span className="text-[10px] capitalize text-slate-500">{pedido.estado}</span>
                         </div>
                         <p className="mt-1 text-xs font-semibold">{pedido.cliente_nombre} · {pedido.cliente_email}</p>
-                        <p className="mt-1 text-[11px] text-slate-500">{pedido.origen_texto} → {pedido.destino_texto}</p>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {pedido.origen_texto} · {formatearCoordenadasPrecisas(pedido.origen_lat, pedido.origen_lon)}
+                          {' → '}
+                          {pedido.destino_texto} · {formatearCoordenadasPrecisas(pedido.destino_lat, pedido.destino_lon)}
+                        </p>
                         <p className="mt-1 text-[11px] text-slate-500">
                           {mostrarMontoPedido(pedido.tarifa)} · {etiquetaMetodoPago(pedido.metodo_pago)} · {new Date(pedido.creado_en || '').toLocaleString('es-VE')}
                         </p>

@@ -65,6 +65,7 @@ public class MainActivity extends BridgeActivity {
             webView.loadUrl(offlineUrl);
         } else {
             abrirAccionNotificacion(getIntent());
+            abrirContenidoCompartido(getIntent());
         }
     }
 
@@ -73,6 +74,7 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         abrirAccionNotificacion(intent);
+        abrirContenidoCompartido(intent);
     }
 
     @Override
@@ -90,6 +92,13 @@ public class MainActivity extends BridgeActivity {
     }
 
     private boolean manejarNavegacion(Uri uri) {
+        if ("llevalo".equals(uri.getScheme()) && "maps".equals(uri.getHost())) {
+            String sharedText = uri.getQueryParameter("text");
+            if (sharedText != null && !sharedText.isEmpty()) {
+                abrirTextoCompartido(sharedText);
+            }
+            return true;
+        }
         if ("llevalo".equals(uri.getScheme()) && "exit".equals(uri.getHost())) {
             finish();
             return true;
@@ -114,6 +123,30 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
         return getBridge().launchIntent(uri);
+    }
+
+    private void abrirContenidoCompartido(Intent intent) {
+        if (intent == null) return;
+        if (Intent.ACTION_SEND.equals(intent.getAction())
+            && "text/plain".equals(intent.getType())) {
+            CharSequence sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if (sharedText != null) abrirTextoCompartido(sharedText.toString());
+        }
+
+        Uri data = intent.getData();
+        if (data != null && "llevalo".equals(data.getScheme()) && "maps".equals(data.getHost())) {
+            String sharedText = data.getQueryParameter("text");
+            if (sharedText != null && !sharedText.isEmpty()) abrirTextoCompartido(sharedText);
+        }
+    }
+
+    private void abrirTextoCompartido(String sharedText) {
+        Uri appUrl = Uri.parse("https://llevalo.vercel.app/")
+            .buildUpon()
+            .appendQueryParameter("shareText", sharedText)
+            .build();
+        getBridge().getWebView().post(() ->
+            getBridge().getWebView().loadUrl(appUrl.toString()));
     }
 
     private void abrirAccionNotificacion(Intent intent) {

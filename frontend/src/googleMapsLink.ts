@@ -9,6 +9,17 @@ export type GoogleMapsLocationInput =
   | { kind: 'short-link' }
   | { kind: 'unsupported' };
 
+export const extraerTextoGoogleMapsCompartido = (text: string): string => {
+  const value = text.trim();
+  if (!value) return '';
+
+  const coordinateMatch = value.match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+  if (coordinateMatch) return `${coordinateMatch[1]},${coordinateMatch[2]}`;
+
+  const urlMatch = value.match(/https?:\/\/[^\s]+/i);
+  return urlMatch?.[0].replace(/[),.;]+$/g, '') || value;
+};
+
 const parseCoordinates = (value: string): GoogleMapsCoordinates | null => {
   const match = value.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
   if (!match) return null;
