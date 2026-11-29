@@ -42,6 +42,7 @@ export function CompanyAccountPanel({
   const [buscando, setBuscando] = useState(false);
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
+  const [avisoUbicacion, setAvisoUbicacion] = useState('');
 
   useEffect(() => {
     setNombreEmpresa(perfil?.nombre_empresa ?? '');
@@ -57,6 +58,7 @@ export function CompanyAccountPanel({
     setLon(null);
     setError('');
     setMensaje('');
+    setAvisoUbicacion('');
     if (value.trim().length < 3) {
       setSugerencias([]);
       return;
@@ -89,6 +91,7 @@ export function CompanyAccountPanel({
   const seleccionarDireccion = async (sugerencia: SugerenciaEmpresa) => {
     setBuscando(true);
     setError('');
+    setAvisoUbicacion('');
     setSugerencias([]);
     try {
       const place = sugerencia.prediction.toPlace();
@@ -109,6 +112,7 @@ export function CompanyAccountPanel({
   const usarUbicacionActual = async () => {
     setError('');
     setMensaje('');
+    setAvisoUbicacion('');
     setSugerencias([]);
     if (!navigator.geolocation) {
       setError('Este dispositivo o navegador no permite acceder a la ubicación.');
@@ -147,9 +151,7 @@ export function CompanyAccountPanel({
       } catch (geocodingError) {
         console.error('No se pudo convertir la ubicación GPS en una dirección:', geocodingError);
         setDireccion(`Ubicación GPS: ${location.lat.toFixed(6)}, ${location.lng.toFixed(6)}`);
-        setMensaje(
-          `Se guardaron las coordenadas GPS. No se pudo obtener una dirección: ${mensajeErrorGoogleMaps(geocodingError, 'Geocoding')}`
-        );
+        setAvisoUbicacion('No se encontró la dirección. Escribe una o selecciona una sugerencia de Google Maps.');
       }
     } catch (requestError) {
       console.error('No se pudo completar la ubicación actual de la empresa:', requestError);
@@ -243,7 +245,7 @@ export function CompanyAccountPanel({
             Escribe el nombre del negocio o una dirección y selecciona una sugerencia para fijar su ubicación exacta.
           </span>
           {buscando && <span className="mt-1 block text-[10px] text-slate-500">Buscando ubicación…</span>}
-          {lat !== null && lon !== null && <span className="mt-1 block text-[10px] font-semibold text-emerald-600">Ubicación exacta seleccionada</span>}
+          {avisoUbicacion && <span role="status" className="mt-1 block text-[10px] font-normal text-amber-600 dark:text-amber-400">{avisoUbicacion}</span>}
         </label>
         <label className="block text-xs font-bold">
           Indicaciones para el repartidor
