@@ -9,6 +9,10 @@ import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { registerWebPushToken } from './firebasePush';
 import { loadGoogleMaps, mensajeErrorGoogleMaps } from './googleMaps';
 import { parseGoogleMapsLocationInput } from './googleMapsLink';
+import { AdvertisingCarousel } from './AdvertisingCarousel';
+import type { AnuncioPublicitario } from './advertising';
+import { AdminAdvertisingPanel } from './AdminAdvertisingPanel';
+import { SupportContact } from './SupportContact';
 import {
   clearAllDriverNotifications,
   clearDriverOrderNotification,
@@ -527,7 +531,7 @@ function AdminAccordion({ title, darkMode, badge, defaultOpen = true, children }
 
 export default function App() {
   type Tab = 'home' | 'cliente' | 'repartidor' | 'perfil' | 'auth' | 'admin';
-  type SeccionAdmin = 'actividad' | 'solicitudes' | 'pedidos' | 'pagos' | 'tarifas' | 'archivos';
+  type SeccionAdmin = 'actividad' | 'solicitudes' | 'pedidos' | 'pagos' | 'tarifas' | 'archivos' | 'publicidad';
   type PreferenciaTema = 'system' | 'light' | 'dark';
   const accionCorreoInicial: AccionCorreo | null = (() => {
     if (typeof window === 'undefined') return null;
@@ -714,6 +718,8 @@ export default function App() {
   const [tasasCambio, setTasasCambio] = useState<TasasCambio | null>(null);
   const [cargandoTarifas, setCargandoTarifas] = useState(false);
   const [errorTarifas, setErrorTarifas] = useState('');
+  const [anunciosPublicos, setAnunciosPublicos] = useState<AnuncioPublicitario[]>([]);
+  const [errorAnunciosPublicos, setErrorAnunciosPublicos] = useState('');
   const [seccionAdmin, setSeccionAdmin] = useState<SeccionAdmin>('actividad');
   const [modoBusquedaAdmin, setModoBusquedaAdmin] = useState<ModoBusquedaAdmin>('codigo');
   const [busquedaAdmin, setBusquedaAdmin] = useState('');
@@ -799,6 +805,26 @@ export default function App() {
   const [configPagoAdmin, setConfigPagoAdmin] = useState({ banco: '', telefono: '', cedula: '', titular: '' });
   const [horaActual, setHoraActual] = useState(horaInicial);
   const usuarioId = usuario?.id;
+  const anunciosApiEndpoint = `${API_URL}/api/anuncios`;
+
+  const cargarAnunciosPublicos = useCallback(async () => {
+    try {
+      const response = await fetch(anunciosApiEndpoint);
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudieron cargar los banners'));
+      const data: { anuncios?: unknown } = await response.json();
+      if (!Array.isArray(data.anuncios)) throw new Error('La respuesta de anuncios no es válida.');
+      setAnunciosPublicos(data.anuncios as AnuncioPublicitario[]);
+      setErrorAnunciosPublicos('');
+    } catch (error) {
+      console.error('No se pudieron cargar los anuncios de aliados:', error);
+      setErrorAnunciosPublicos(error instanceof Error ? error.message : 'No se pudieron cargar los anuncios.');
+    }
+  }, [anunciosApiEndpoint]);
+
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect
+    void cargarAnunciosPublicos();
+  }, [cargarAnunciosPublicos]);
 
   useEffect(() => {
     if (!usuarioId) return;
@@ -976,16 +1002,16 @@ export default function App() {
   }, [comprobarConexion]);
 
   useEffect(() => {
-    const setupFullScreen = async () => {
+    const setupSystemBars = async () => {
       if (!Capacitor.isNativePlatform()) return;
       try {
-        await StatusBar.setOverlaysWebView({ overlay: true });
+        await StatusBar.setOverlaysWebView({ overlay: false });
         await StatusBar.setStyle({ style: darkMode ? Style.Light : Style.Dark });
       } catch (error) {
-        console.error('No se pudo configurar la barra de estado:', error);
+        console.error('No se pudieron configurar las barras del sistema:', error);
       }
     };
-    void setupFullScreen();
+    void setupSystemBars();
   }, [darkMode]);
 
   const cambiarPreferenciaTema = (preferencia: PreferenciaTema) => {
@@ -1882,8 +1908,8 @@ export default function App() {
       alert('Completa el origen y destino, y espera a que se calcule la ruta.');
       return;
     }
-    if (metodoPagoViaje === 'pago_movil' && !/^\d{1,100}$/.test(referenciaPago.trim())) {
-      alert('Ingresa una referencia de Pago Móvil que contenga solo números.');
+    if (metodoPagoViaje === 'pago_movil' && !/^\d{1,10}$/.test(referenciaPago.trim())) {
+      alert('Ingresa una referencia de Pago Móvil de máximo 10 dígitos.');
       return;
     }
     if (metodoPagoViaje === 'pago_movil'
@@ -3213,7 +3239,7 @@ export default function App() {
     && configuracionPago.pagoMovil.telefono
     && configuracionPago.pagoMovil.cedula
     && configuracionPago.pagoMovil.titular)
-    && /^\d{1,100}$/.test(referenciaPago.trim());
+    && /^\d{1,10}$/.test(referenciaPago.trim());
 
   useEffect(() => {
     if (usuario?.rol !== 'repartidor' || !pedidoAsignadoRepartidor || !coordsUsuarioGPS) {
@@ -3539,6 +3565,13 @@ export default function App() {
               </div>
             </div>
 
+            <div className="mb-8">
+              <AdvertisingCarousel anuncios={anunciosPublicos} imageBaseUrl={API_URL} darkMode={darkMode} />
+              {errorAnunciosPublicos && anunciosPublicos.length === 0 && (
+                <p role="status" className="mt-2 text-xs text-slate-500">La publicidad de aliados no está disponible en este momento.</p>
+              )}
+            </div>
+
             <section className="landing-content-section" aria-labelledby="landing-services-title">
               <div className="mb-4">
                 <p className="text-[11px] font-black uppercase tracking-[0.16em] text-[#FF5722]">Una app para resolver</p>
@@ -3653,6 +3686,8 @@ export default function App() {
                 )}
               </div>
             </div>
+
+            <AdvertisingCarousel anuncios={anunciosPublicos} imageBaseUrl={API_URL} darkMode={darkMode} />
 
             {usuario.rol === 'cliente' ? (
               <div className="dashboard-service-carousel mobile-service-carousel grid gap-4 md:grid-cols-2" role="region" aria-label="Accesos rápidos del cliente" aria-roledescription="carrusel" tabIndex={0}>
@@ -4525,7 +4560,7 @@ export default function App() {
 
                                 <label className="block text-xs font-bold">
                                   Número de comprobante
-                                  <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={100} value={referenciaPago} onChange={event => setReferenciaPago(event.target.value.replace(/[^0-9]/g, ''))} placeholder="Referencia numérica de la operación" className={`mt-1 w-full rounded-2xl border px-3 py-3 ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
+                                  <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={10} value={referenciaPago} onChange={event => setReferenciaPago(event.target.value.replace(/[^0-9]/g, ''))} placeholder="Máximo 10 dígitos" className={`mt-1 w-full rounded-2xl border px-3 py-3 ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
                                 </label>
                                 <p className="text-[11px] leading-relaxed text-slate-500">Un administrador verificará la referencia. El servicio se publicará para los repartidores solo después de confirmar el pago.</p>
                                 {errorPago && <p role="alert" className="text-xs font-semibold text-red-600">{errorPago}</p>}
@@ -4583,7 +4618,7 @@ export default function App() {
                             ) : !cargandoConfiguracionPago && (
                               <p className="text-amber-700 dark:text-amber-400">Pago Móvil aún no está configurado. Inténtalo más tarde.</p>
                             )}
-                            <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={100} value={referenciaPago} onChange={e => setReferenciaPago(e.target.value.replace(/[^0-9]/g, ''))} placeholder="Referencia numérica de la operación" className={`w-full rounded-xl border px-3 py-2 ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
+                            <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={10} value={referenciaPago} onChange={e => setReferenciaPago(e.target.value.replace(/[^0-9]/g, ''))} placeholder="Máximo 10 dígitos" className={`w-full rounded-xl border px-3 py-2 ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
                           </div>
                         )}
 
@@ -4693,6 +4728,8 @@ export default function App() {
                 </div>
               </div>
             </section>
+
+            <AdvertisingCarousel anuncios={anunciosPublicos} imageBaseUrl={API_URL} darkMode={darkMode} />
 
             {(!coordsUsuarioGPS || errorUbicacion) && (
               <section role="alert" className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
@@ -5179,6 +5216,7 @@ export default function App() {
                 ['pedidos', 'Pedidos'],
                 ['pagos', 'Pagos'],
                 ['tarifas', 'Tarifas'],
+                ['publicidad', 'Publicidad'],
                 ['archivos', 'Chats']
               ] as const).map(([id, label]) => (
                 <button
@@ -5197,6 +5235,14 @@ export default function App() {
             </div>
 
             <div id="admin-section-panel" role="tabpanel" aria-labelledby={`admin-tab-${seccionAdmin}`} className="space-y-4">
+            {seccionAdmin === 'publicidad' && (
+              <AdminAdvertisingPanel
+                apiBaseUrl={API_URL}
+                darkMode={darkMode}
+                authenticatedRequest={authenticatedFetch}
+                onUpdated={() => void cargarAnunciosPublicos()}
+              />
+            )}
             {seccionAdmin === 'archivos' && (
             <AdminAccordion
               title="Archivos de chat y evidencia"
@@ -5773,6 +5819,12 @@ export default function App() {
           </div>
         </div>
       )}
+      <SupportContact
+        darkMode={darkMode}
+        apiUrl={API_URL}
+        nombreInicial={usuario?.nombre || ''}
+        correoInicial={usuario?.email || ''}
+      />
     </div>
   );
 }

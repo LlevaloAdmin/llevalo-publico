@@ -17,6 +17,8 @@ import pedidosRoutes from './routes/pedidos';
 import pagosRoutes from './routes/pagos';
 import reviewsRoutes from './routes/reviews';
 import mapsRoutes from './routes/maps';
+import advertisingRoutes from './routes/advertising';
+import supportRoutes from './routes/support';
 
 const app = express();
 app.set('trust proxy', TRUST_PROXY_HOPS);
@@ -32,6 +34,8 @@ app.use('/api/pedidos', pedidosRoutes);
 app.use('/api/pagos', pagosRoutes);
 app.use('/api/reviews', reviewsRoutes);
 app.use('/api/maps', mapsRoutes);
+app.use('/api/anuncios', advertisingRoutes);
+app.use('/api/soporte', supportRoutes);
 
 const server = http.createServer(app);
 const io = new Server(server, {

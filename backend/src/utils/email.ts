@@ -125,6 +125,17 @@ export const enviarVerificacionCorreo = (email: string, codigo: string): Promise
   return enviarCorreo(email, 'Tu código de verificación de Llévalo', texto, html);
 };
 
+export const enviarMensajeAtencion = (
+  nombre: string,
+  email: string,
+  mensaje: string
+): Promise<void> =>
+  enviarCorreo(
+    'llevalo.atencion@gmail.com',
+    'Nuevo mensaje de atención · Llévalo',
+    `Nombre: ${nombre || 'No indicado'}\nCorreo de contacto: ${email || 'No indicado'}\n\nMensaje:\n${mensaje}`
+  );
+
 export const enviarInvitacionRepartidor = (email: string, token: string): Promise<void> =>
   enviarCorreoAccion(
     email,
