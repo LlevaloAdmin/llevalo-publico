@@ -14,9 +14,11 @@ export interface BusinessProfile {
 
 let tablasEmpresaListas: Promise<void> | null = null;
 
-export const asegurarTablasEmpresa = (): Promise<void> => {
+export const asegurarTablasEmpresa = async (): Promise<void> => {
   if (!tablasEmpresaListas) {
     tablasEmpresaListas = pool.query(`
+      ALTER TABLE usuarios
+        ADD COLUMN IF NOT EXISTS es_empresa BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE TABLE IF NOT EXISTS perfiles_empresa (
         usuario_id INTEGER PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
         nombre_empresa VARCHAR(100) NOT NULL DEFAULT '',
@@ -38,12 +40,27 @@ export const asegurarTablasEmpresa = (): Promise<void> => {
       );
       CREATE INDEX IF NOT EXISTS actividad_empresa_cuenta_idx
         ON actividad_empresa(cuenta_id, creado_en DESC);
+      UPDATE usuarios u
+      SET es_empresa = p.activo
+      FROM perfiles_empresa p
+      WHERE p.usuario_id = u.id AND u.es_empresa IS DISTINCT FROM p.activo;
     `).then(() => undefined).catch(error => {
       tablasEmpresaListas = null;
       throw error;
     });
   }
-  return tablasEmpresaListas;
+  await tablasEmpresaListas;
+  await pool.query(`
+    INSERT INTO perfiles_empresa (usuario_id, activo)
+    SELECT id, TRUE FROM usuarios WHERE es_empresa = TRUE AND rol = 'cliente'
+    ON CONFLICT (usuario_id) DO UPDATE
+      SET activo = TRUE, actualizado_en = CURRENT_TIMESTAMP
+      WHERE perfiles_empresa.activo = FALSE;
+    UPDATE perfiles_empresa p
+    SET activo = FALSE, actualizado_en = CURRENT_TIMESTAMP
+    FROM usuarios u
+    WHERE u.id = p.usuario_id AND (u.es_empresa = FALSE OR u.rol <> 'cliente') AND p.activo = TRUE;
+  `);
 };
 
 // Límite simplificado de https://www.openstreetmap.org/relation/10833245 (ODbL 1.0).

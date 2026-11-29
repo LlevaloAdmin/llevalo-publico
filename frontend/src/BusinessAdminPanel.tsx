@@ -49,10 +49,10 @@ export function BusinessAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest 
         authenticatedRequest(`${apiBaseUrl}/api/empresa/admin/cuentas`),
         authenticatedRequest(`${apiBaseUrl}/api/empresa/admin/clientes`)
       ]);
-      if (!accountsResponse.ok) throw new Error('No se pudieron cargar las cuentas empresariales.');
-      if (!clientsResponse.ok) throw new Error('No se pudieron cargar los clientes habilitables.');
-      const accountsData: { cuentas?: BusinessAccount[] } = await accountsResponse.json();
-      const clientsData: { clientes?: BusinessClient[] } = await clientsResponse.json();
+      const accountsData: { cuentas?: BusinessAccount[]; error?: string } = await accountsResponse.json();
+      const clientsData: { clientes?: BusinessClient[]; error?: string } = await clientsResponse.json();
+      if (!accountsResponse.ok) throw new Error(accountsData.error || 'No se pudieron cargar las cuentas empresariales.');
+      if (!clientsResponse.ok) throw new Error(clientsData.error || 'No se pudieron cargar los clientes habilitables.');
       setAccounts(Array.isArray(accountsData.cuentas) ? accountsData.cuentas : []);
       setClients(Array.isArray(clientsData.clientes) ? clientsData.clientes : []);
     } catch (requestError) {

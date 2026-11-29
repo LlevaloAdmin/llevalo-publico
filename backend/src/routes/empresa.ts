@@ -109,8 +109,13 @@ router.post('/admin/cuentas', requireAdmin, adminActionRateLimit, async (req: Re
   try {
     await asegurarTablasEmpresa();
     const result = await pool.query(
-      `INSERT INTO perfiles_empresa (usuario_id, activo)
-       SELECT id, TRUE FROM usuarios WHERE id = $1 AND rol = 'cliente'
+      `WITH cliente AS (
+         UPDATE usuarios SET es_empresa = TRUE
+         WHERE id = $1 AND rol = 'cliente'
+         RETURNING id
+       )
+       INSERT INTO perfiles_empresa (usuario_id, activo)
+       SELECT id, TRUE FROM cliente
        ON CONFLICT (usuario_id) DO UPDATE SET activo = TRUE, actualizado_en = CURRENT_TIMESTAMP
        RETURNING usuario_id, activo`,
       [usuarioId]
@@ -141,8 +146,16 @@ router.put('/admin/cuentas/:id', requireAdmin, adminActionRateLimit, async (req:
   try {
     await asegurarTablasEmpresa();
     const result = await pool.query(
-      `UPDATE perfiles_empresa SET activo = $2, actualizado_en = CURRENT_TIMESTAMP
-       WHERE usuario_id = $1 RETURNING usuario_id, activo`,
+      `WITH cliente AS (
+         UPDATE usuarios SET es_empresa = $2
+         WHERE id = $1 AND rol = 'cliente'
+         RETURNING id
+       )
+       INSERT INTO perfiles_empresa (usuario_id, activo)
+       SELECT id, $2 FROM cliente
+       ON CONFLICT (usuario_id) DO UPDATE
+         SET activo = $2, actualizado_en = CURRENT_TIMESTAMP
+       RETURNING usuario_id, activo`,
       [usuarioId, activo]
     );
     if (!result.rows[0]) {
@@ -164,6 +177,7 @@ router.put('/admin/cuentas/:id', requireAdmin, adminActionRateLimit, async (req:
 
 router.get('/admin/clientes', requireAdmin, async (_req: Request, res: Response): Promise<void> => {
   try {
+    await asegurarTablasEmpresa();
     const result = await pool.query(
       `SELECT u.id, u.nombre, u.email
        FROM usuarios u
