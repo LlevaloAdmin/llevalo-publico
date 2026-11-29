@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { ImagePlus, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { Check, ChevronDown, ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   convertirImagenAnuncio,
   proporcionAnuncio,
@@ -23,6 +23,170 @@ const mensajeError = async (response: Response): Promise<string> => {
     return 'No se pudo completar la operación.';
   }
 };
+
+interface OpcionSelectorAnuncio<T extends string> {
+  value: T;
+  label: string;
+  description: string;
+  formatoPreview: FormatoAnuncio;
+  ajustePreview?: AjusteAnuncio;
+}
+
+interface SelectorAnuncioProps<T extends string> {
+  titulo: string;
+  descripcionDialogo: string;
+  value: T;
+  options: OpcionSelectorAnuncio<T>[];
+  onChange: (value: T) => void;
+  darkMode: boolean;
+  imagePreview: string;
+  ajustePreview: AjusteAnuncio;
+}
+
+function SelectorAnuncio<T extends string>({
+  titulo,
+  descripcionDialogo,
+  value,
+  options,
+  onChange,
+  darkMode,
+  imagePreview,
+  ajustePreview
+}: SelectorAnuncioProps<T>) {
+  const [abierto, setAbierto] = useState(false);
+  const selectorId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const cerrarRef = useRef<HTMLButtonElement>(null);
+  const opcionSeleccionada = options.find(option => option.value === value) ?? options[0];
+  const opcionesAncho: Record<FormatoAnuncio, string> = {
+    square: '2.25rem',
+    card: '3rem',
+    banner: '4.5rem'
+  };
+
+  const cerrar = () => {
+    setAbierto(false);
+    triggerRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (abierto) cerrarRef.current?.focus();
+  }, [abierto]);
+
+  const renderPreview = (option: OpcionSelectorAnuncio<T>) => {
+    const estilo = {
+      width: opcionesAncho[option.formatoPreview],
+      height: '2.25rem',
+      aspectRatio: proporcionAnuncio[option.formatoPreview],
+      objectFit: option.ajustePreview || ajustePreview
+    } as const;
+    const clase = 'flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-orange-200 bg-orange-50 text-[#FF5722] dark:border-slate-600 dark:bg-slate-950 dark:text-orange-300';
+
+    return (
+      <div className="flex h-12 w-20 shrink-0 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-950/70">
+        {imagePreview
+          ? <img src={imagePreview} alt="" className="block" style={estilo} />
+          : <div className={clase} style={estilo}><ImagePlus size={17} /></div>}
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-1">
+      <span id={`${selectorId}-label`} className="block text-[11px] font-bold">{titulo}</span>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={abierto}
+        aria-labelledby={`${selectorId}-label ${selectorId}-value`}
+        onClick={() => setAbierto(true)}
+        className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5722] ${darkMode ? 'border-slate-700 bg-slate-900 hover:border-orange-700' : 'border-slate-200 bg-white hover:border-orange-300'}`}
+      >
+        {renderPreview(opcionSeleccionada)}
+        <span id={`${selectorId}-value`} className="min-w-0 flex-1">
+          <span className="block truncate text-xs font-bold">{opcionSeleccionada.label}</span>
+          <span className="mt-0.5 block truncate text-[10px] font-normal text-slate-500">{opcionSeleccionada.description}</span>
+        </span>
+        <ChevronDown size={17} className={`shrink-0 text-slate-500 transition-transform ${abierto ? 'rotate-180' : ''}`} />
+      </button>
+
+      {abierto && (
+        <div
+          className="fixed inset-0 z-[170] flex items-end justify-center bg-slate-950/55 p-3 backdrop-blur-sm sm:items-center"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) cerrar();
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`${selectorId}-dialog-title`}
+            onKeyDown={event => {
+              if (event.key === 'Escape') cerrar();
+            }}
+            className={`ad-choice-dialog w-full max-w-md overflow-hidden rounded-3xl border shadow-2xl ${darkMode ? 'border-slate-700 bg-slate-900 text-slate-100' : 'border-orange-100 bg-white text-slate-900'}`}
+          >
+            <header className={`flex items-start justify-between gap-4 border-b p-5 ${darkMode ? 'border-slate-700' : 'border-slate-100'}`}>
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-[0.16em] text-[#FF5722]">Personaliza tu anuncio</p>
+                <h3 id={`${selectorId}-dialog-title`} className="mt-1 text-lg font-black">{titulo}</h3>
+                <p className="mt-1 text-xs text-slate-500">{descripcionDialogo}</p>
+              </div>
+              <button ref={cerrarRef} type="button" aria-label="Cerrar opciones" onClick={cerrar} className={`rounded-full p-2 ${darkMode ? 'hover:bg-slate-800' : 'hover:bg-orange-50'}`}>
+                <X size={19} />
+              </button>
+            </header>
+            <div role="listbox" aria-label={titulo} className="space-y-2 p-3">
+              {options.map(option => {
+                const seleccionada = option.value === value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="option"
+                    aria-selected={seleccionada}
+                    onClick={() => {
+                      onChange(option.value);
+                      cerrar();
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${seleccionada
+                      ? darkMode ? 'border-orange-500/60 bg-orange-500/10 ring-1 ring-orange-500/30' : 'border-orange-300 bg-orange-50 ring-1 ring-orange-200'
+                      : darkMode ? 'border-slate-700 bg-slate-950/40 hover:border-slate-600 hover:bg-slate-800' : 'border-slate-100 bg-slate-50 hover:border-orange-200 hover:bg-orange-50/60'}`}
+                  >
+                    {renderPreview(option)}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-bold">{option.label}</span>
+                      <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500">{option.description}</span>
+                    </span>
+                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${seleccionada ? 'bg-[#FF5722] text-white' : darkMode ? 'border border-slate-600 text-transparent' : 'border border-slate-300 text-transparent'}`}>
+                      {seleccionada && <Check size={14} />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className={`px-5 pb-4 text-[10px] text-slate-500 ${darkMode ? 'border-slate-700' : 'border-slate-100'}`}>
+              Toca una opción para aplicarla a la vista previa.
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const opcionesFormato: OpcionSelectorAnuncio<FormatoAnuncio>[] = [
+  { value: 'square', label: 'Cuadrado (1:1)', description: 'Ideal para logos y fotos cuadradas.', formatoPreview: 'square' },
+  { value: 'card', label: 'Rectangular (4:3)', description: 'Formato intermedio, conserva su proporción.', formatoPreview: 'card' },
+  { value: 'banner', label: 'Banner (16:5)', description: 'Imagen panorámica a todo el ancho.', formatoPreview: 'banner' }
+];
+
+const opcionesAjuste: OpcionSelectorAnuncio<AjusteAnuncio>[] = [
+  { value: 'cover', label: 'Escalar y recortar', description: 'Llena el espacio; puede recortar los bordes.', formatoPreview: 'banner', ajustePreview: 'cover' },
+  { value: 'fill', label: 'Estirar para llenar', description: 'Ocupa todo el espacio, pero puede deformar.', formatoPreview: 'banner', ajustePreview: 'fill' },
+  { value: 'contain', label: 'Mostrar completa', description: 'Evita recortes; puede dejar espacio libre.', formatoPreview: 'banner', ajustePreview: 'contain' }
+];
 
 export function AdminAdvertisingPanel({
   apiBaseUrl,
@@ -187,22 +351,26 @@ export function AdminAdvertisingPanel({
           Orden de aparición
           <input type="number" min="0" max="10000" value={orden} onChange={event => setOrden(event.target.value)} className={campo} />
         </label>
-        <label className="space-y-1 text-[11px] font-bold">
-          Formato
-          <select value={formato} onChange={event => setFormato(event.target.value as FormatoAnuncio)} className={campo}>
-            <option value="square">Cuadrado (1:1, logo)</option>
-            <option value="card">Rectangular (4:3)</option>
-            <option value="banner">Banner (16:5)</option>
-          </select>
-        </label>
-        <label className="space-y-1 text-[11px] font-bold">
-          Ajuste de imagen
-          <select value={ajuste} onChange={event => setAjuste(event.target.value as AjusteAnuncio)} className={campo}>
-            <option value="cover">Escalar y recortar para llenar</option>
-            <option value="fill">Estirar para llenar</option>
-            <option value="contain">Mostrar la imagen completa</option>
-          </select>
-        </label>
+        <SelectorAnuncio
+          titulo="Formato"
+          descripcionDialogo="Elige la forma de la tarjeta dentro del carrusel."
+          value={formato}
+          options={opcionesFormato}
+          onChange={setFormato}
+          darkMode={darkMode}
+          imagePreview={imagenPreview}
+          ajustePreview={ajuste}
+        />
+        <SelectorAnuncio
+          titulo="Ajuste de imagen"
+          descripcionDialogo="Decide cómo se adapta la imagen al espacio disponible."
+          value={ajuste}
+          options={opcionesAjuste.map(option => ({ ...option, formatoPreview: formato }))}
+          onChange={setAjuste}
+          darkMode={darkMode}
+          imagePreview={imagenPreview}
+          ajustePreview={ajuste}
+        />
         <label className="flex items-center gap-2 self-end rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold dark:border-slate-700">
           <input type="checkbox" checked={activo} onChange={event => setActivo(event.target.checked)} />
           Mostrar este anuncio

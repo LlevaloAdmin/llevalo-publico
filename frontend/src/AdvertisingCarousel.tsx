@@ -69,7 +69,7 @@ export function AdvertisingCarousel({ anuncios, imageBaseUrl, darkMode }: Advert
     <section className="space-y-2" aria-label="Publicidad de aliados">
       <p className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-500">Aliados de Llévalo</p>
       <div className="relative">
-        <div ref={carouselRef} onScroll={actualizarIndiceAlTerminarScroll} className={`horizontal-story-carousel ad-banner-carousel rounded-2xl ${darkMode ? 'bg-slate-900' : 'bg-white'}`} role="region" aria-label="Anuncios de aliados" aria-roledescription="carrusel" tabIndex={0}>
+        <div ref={carouselRef} onScroll={actualizarIndiceAlTerminarScroll} className={`horizontal-story-carousel ad-banner-carousel rounded-2xl ${darkMode ? 'bg-slate-950' : 'bg-[#FDFBF7]'}`} role="region" aria-label="Anuncios de aliados" aria-roledescription="carrusel" tabIndex={0}>
           {anuncios.map(anuncio => {
             const imageUrl = `${imageBaseUrl}${anuncio.imagenUrl}`;
             return (
