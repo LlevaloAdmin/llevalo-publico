@@ -4,7 +4,7 @@ import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { pool } from '../db';
 import { requireAdmin, requireAuth, requireRole } from '../middleware/auth';
-import { calcularTarifa } from '../utils/pricing';
+import { calcularGananciaRepartidor, calcularTarifa } from '../utils/pricing';
 import { obtenerConfiguracionTarifas } from '../utils/pricingSettings';
 import { estadoPagoAlCancelar, metodoPagoRequiereRevisionManual, referenciaPagoValida, solicitudExpirada } from '../utils/payments';
 import { registrarActividad } from '../utils/activity';
@@ -76,6 +76,7 @@ const initTables = async () => {
         tiempo_min INTEGER NOT NULL,
         tarifa NUMERIC(10, 2) NOT NULL,
         tarifa_original NUMERIC(10,2) NOT NULL DEFAULT 0,
+        tarifa_repartidor NUMERIC(10,2),
         metodo_pago VARCHAR(30) DEFAULT 'no_aplica',
         estado_pago VARCHAR(20) DEFAULT 'no_aplica',
         referencia_pago VARCHAR(100),
@@ -112,11 +113,16 @@ const initTables = async () => {
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS estado_pago VARCHAR(20) DEFAULT 'no_aplica';
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS referencia_pago VARCHAR(100);
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS tarifa_original NUMERIC(10,2) NOT NULL DEFAULT 0;
+      UPDATE pedidos SET tarifa_original = tarifa WHERE tarifa_original = 0 AND tarifa > 0;
+      ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS tarifa_repartidor NUMERIC(10,2);
+      UPDATE pedidos SET tarifa_repartidor = COALESCE(tarifa_original, tarifa)
+        WHERE tarifa_repartidor IS NULL;
+      ALTER TABLE pedidos ALTER COLUMN tarifa_repartidor SET DEFAULT 0;
+      ALTER TABLE pedidos ALTER COLUMN tarifa_repartidor SET NOT NULL;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS empresa_user_id INTEGER REFERENCES perfiles_empresa(usuario_id) ON DELETE SET NULL;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS empresa_nombre VARCHAR(100);
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS campana_id INTEGER REFERENCES campanas(id) ON DELETE SET NULL;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS descuento_campana NUMERIC(10,2) NOT NULL DEFAULT 0;
-      UPDATE pedidos SET tarifa_original = tarifa WHERE tarifa_original = 0 AND tarifa > 0;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS pago_confirmado_por INTEGER;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS pago_confirmado_en TIMESTAMP;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS reembolso_confirmado_por INTEGER;
@@ -637,6 +643,7 @@ router.post('/', requireRole('cliente'), async (req: Request, res: Response): Pr
     return res.status(503).json({ error: 'No se pudieron cargar las tarifas actuales.' });
   }
   const montoCalculado = calcularTarifa(tipo_servicio, distancia, tarifas);
+  const gananciaRepartidor = calcularGananciaRepartidor(montoCalculado, tarifas.comisionPorcentaje);
 
   if (!serviciosPermitidos.includes(tipo_servicio)
     || typeof descripcion !== 'string' || !descripcion.trim() || descripcion.length > 500
@@ -798,20 +805,20 @@ router.post('/', requireRole('cliente'), async (req: Request, res: Response): Pr
       `INSERT INTO pedidos
       (cliente_id, cliente_nombre, cliente_cedula, cliente_foto, tipo_servicio, descripcion,
        origen_texto, origen_lat, origen_lon, destino_texto, destino_lat, destino_lon,
-       distancia_km, tiempo_min, tarifa, tarifa_original, metodo_pago, estado_pago, referencia_pago,
+       distancia_km, tiempo_min, tarifa, tarifa_original, tarifa_repartidor, metodo_pago, estado_pago, referencia_pago,
        empresa_user_id, empresa_nombre, pago_confirmado_por, pago_confirmado_en, campana_id, descuento_campana,
        estado, publicado_en)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-              $17, $18, $19, $20, $21, $22::integer,
-              CASE WHEN $23 THEN CURRENT_TIMESTAMP ELSE NULL END, $24, $25, 'pendiente',
-              CASE WHEN $17::varchar IN ('pago_movil', 'binance') THEN NULL ELSE CURRENT_TIMESTAMP END)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+              $18, $19, $20, $21, $22, $23::integer,
+              CASE WHEN $24 THEN CURRENT_TIMESTAMP ELSE NULL END, $25, $26, 'pendiente',
+              CASE WHEN $18::varchar IN ('pago_movil', 'binance') THEN NULL ELSE CURRENT_TIMESTAMP END)
       RETURNING *`,
       [
         authUser.id, cliente.rows[0].nombre,
         null,
         typeof cliente_foto === 'string' ? cliente_foto : '',
         tipo_servicio, descripcion.trim(), origenTexto, origenLat, origenLon,
-        destinoTexto, destinoLat, destinoLon, distancia, tiempo, montoCliente, montoCalculado,
+        destinoTexto, destinoLat, destinoLon, distancia, tiempo, montoCliente, montoCalculado, gananciaRepartidor,
         metodoPago, estadoPago, referenciaPago || null,
         empresaUserId, empresaNombre, null, metodoPago === 'campana',
         campanaUsada?.id ?? null, descuentoCampana
@@ -903,7 +910,7 @@ router.get('/historial/repartidor', requireRole('repartidor'), async (req: Reque
   try {
     await tablasPedidosListas;
     const resultado = await pool.query<PedidoHistorialRepartidor>(
-      `SELECT id, tipo_servicio, origen_texto, destino_texto, tarifa::text AS tarifa,
+      `SELECT id, tipo_servicio, origen_texto, destino_texto, tarifa_repartidor::text AS tarifa,
               creado_en, completado_en
        FROM pedidos
        WHERE repartidor_id = $1
@@ -946,7 +953,7 @@ router.get('/', async (req: Request, res: Response): Promise<any> => {
       : await pool.query(
         `SELECT id, cliente_id, cliente_nombre, empresa_nombre, tipo_servicio, descripcion,
                 origen_texto, origen_lat, origen_lon, destino_texto, destino_lat, destino_lon,
-                distancia_km, tiempo_min, tarifa_original AS tarifa, metodo_pago, estado_pago, estado, repartidor_id, repartidor_nombre,
+                distancia_km, tiempo_min, tarifa_repartidor AS tarifa, metodo_pago, estado_pago, estado, repartidor_id, repartidor_nombre,
                 repartidor_vehiculo, repartidor_placa, repartidor_foto, repartidor_vehiculo_foto,
                 repartidor_calificacion, repartidor_lat, repartidor_lon, creado_en, publicado_en,
                 iniciado_en, completado_en

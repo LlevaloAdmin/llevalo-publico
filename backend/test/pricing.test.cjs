@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
   calcularTarifa,
+  calcularGananciaRepartidor,
   codigoPedido,
   esConfiguracionTarifasValida,
   tarifaPorKilometro
@@ -31,7 +32,8 @@ test('applies saved trip and delivery tariff values', () => {
     viajesDesde1KmPorKm: 0.3,
     viajesLargosPorKm: 0.5,
     viajesLargosDesdeKm: 25,
-    tarifaMinima: 2
+    tarifaMinima: 2,
+    comisionPorcentaje: 0
   };
   assert.equal(tarifaPorKilometro('envios', 3, tarifas), 0.75);
   assert.equal(tarifaPorKilometro('viajes', 0.5, tarifas), 0.3);
@@ -44,23 +46,40 @@ test('applies saved trip and delivery tariff values', () => {
   assert.equal(calcularTarifa('viajes', 0.5, { ...tarifas, viajesDesde1KmPorKm: 5 }), 2);
 });
 
+test('calculates courier earnings after applying the configured commission', () => {
+  assert.equal(calcularGananciaRepartidor(10, 0), 10);
+  assert.equal(calcularGananciaRepartidor(10, 12.5), 8.75);
+  assert.equal(calcularGananciaRepartidor(1.5, 10), 1.35);
+  assert.equal(calcularGananciaRepartidor(10, 100), 0);
+});
+
 test('validates tariff values and formats stable order codes', () => {
   assert.equal(esConfiguracionTarifasValida({
     enviosPorKm: 0.5,
     viajesDesde1KmPorKm: 0.28,
     viajesLargosPorKm: 0.38,
-    tarifaMinima: 1.5
+    tarifaMinima: 1.5,
+    comisionPorcentaje: 0
   }), true);
   assert.equal(esConfiguracionTarifasValida({
     enviosPorKm: -1,
     viajesDesde1KmPorKm: 0.28,
     viajesLargosPorKm: 0.38,
-    tarifaMinima: 1.5
+    tarifaMinima: 1.5,
+    comisionPorcentaje: 0
   }), false);
   assert.equal(esConfiguracionTarifasValida({
     enviosPorKm: 0.5,
     viajesDesde1KmPorKm: 0.28,
-    tarifaMinima: 1.5
+    tarifaMinima: 1.5,
+    comisionPorcentaje: 0
+  }), false);
+  assert.equal(esConfiguracionTarifasValida({
+    enviosPorKm: 0.5,
+    viajesDesde1KmPorKm: 0.28,
+    viajesLargosPorKm: 0.38,
+    tarifaMinima: 1.5,
+    comisionPorcentaje: 100.01
   }), false);
   assert.equal(codigoPedido(39), 'LLV-000039');
   assert.equal(codigoPedido(1234567), 'LLV-1234567');

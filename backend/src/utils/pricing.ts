@@ -4,6 +4,7 @@ export interface ConfiguracionTarifas {
   viajesLargosPorKm: number;
   viajesLargosDesdeKm: number;
   tarifaMinima: number;
+  comisionPorcentaje: number;
 }
 
 export const VIAJES_LARGOS_DESDE_KM = 25;
@@ -13,7 +14,8 @@ export const TARIFAS_POR_DEFECTO: ConfiguracionTarifas = {
   viajesDesde1KmPorKm: 0.28,
   viajesLargosPorKm: 0.38,
   viajesLargosDesdeKm: VIAJES_LARGOS_DESDE_KM,
-  tarifaMinima: 1.5
+  tarifaMinima: 1.5,
+  comisionPorcentaje: 0
 };
 
 export const esConfiguracionTarifasValida = (value: unknown): value is ConfiguracionTarifas => {
@@ -25,8 +27,15 @@ export const esConfiguracionTarifasValida = (value: unknown): value is Configura
     tarifas.viajesLargosPorKm,
     tarifas.tarifaMinima
   ];
-  return montos.every(monto => typeof monto === 'number' && Number.isFinite(monto) && monto > 0 && monto <= 1000);
+  return montos.every(monto => typeof monto === 'number' && Number.isFinite(monto) && monto > 0 && monto <= 1000)
+    && typeof tarifas.comisionPorcentaje === 'number'
+    && Number.isFinite(tarifas.comisionPorcentaje)
+    && tarifas.comisionPorcentaje >= 0
+    && tarifas.comisionPorcentaje <= 100;
 };
+
+export const calcularGananciaRepartidor = (tarifa: number, comisionPorcentaje: number): number =>
+  Number((tarifa * (1 - comisionPorcentaje / 100)).toFixed(2));
 
 export const tarifaPorKilometro = (
   tipoServicio: string,

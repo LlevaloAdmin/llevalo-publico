@@ -31,10 +31,19 @@ const obtenerId = (value: string | string[] | undefined): number | null => {
 };
 
 const tarifasParaCliente = (tarifas: ConfiguracionTarifas) => ({
-  ...tarifas,
+  enviosPorKm: tarifas.enviosPorKm,
+  viajesDesde1KmPorKm: tarifas.viajesDesde1KmPorKm,
+  viajesLargosPorKm: tarifas.viajesLargosPorKm,
+  viajesLargosDesdeKm: tarifas.viajesLargosDesdeKm,
+  tarifaMinima: tarifas.tarifaMinima,
   viajesCortoPorKm: tarifas.viajesLargosPorKm,
   viajesLargoPorKm: tarifas.viajesDesde1KmPorKm,
   monedaVisualizacion: 'VES'
+});
+
+const tarifasParaAdmin = (tarifas: ConfiguracionTarifas) => ({
+  ...tarifasParaCliente(tarifas),
+  comisionPorcentaje: tarifas.comisionPorcentaje
 });
 
 router.use(requireAuth);
@@ -72,10 +81,12 @@ router.get('/config', async (req: Request, res: Response): Promise<any> => {
   }
 });
 
-router.get('/tarifas', async (_req: Request, res: Response): Promise<any> => {
+router.get('/tarifas', async (req: Request, res: Response): Promise<any> => {
   try {
     const tarifas = await obtenerConfiguracionTarifas();
-    const tarifasPublicas = tarifasParaCliente(tarifas);
+    const tarifasPublicas = req.authUser?.es_admin
+      ? tarifasParaAdmin(tarifas)
+      : tarifasParaCliente(tarifas);
     try {
       const tasas = await obtenerTasasCambio();
       res.json({ tarifas: tarifasPublicas, tasas });
@@ -95,10 +106,11 @@ router.put('/admin/tarifas', requireAdmin, adminActionRateLimit, async (req: Req
     enviosPorKm: body.enviosPorKm,
     viajesDesde1KmPorKm: body.viajesDesde1KmPorKm ?? body.viajesLargoPorKm,
     viajesLargosPorKm: body.viajesLargosPorKm ?? body.viajesCortoPorKm,
-    tarifaMinima: body.tarifaMinima
+    tarifaMinima: body.tarifaMinima,
+    comisionPorcentaje: body.comisionPorcentaje
   };
   if (!esConfiguracionTarifasValida(configuracionRecibida)) {
-    return res.status(400).json({ error: 'Revisa que todas las tarifas sean valores positivos válidos.' });
+    return res.status(400).json({ error: 'Revisa las tarifas y configura una comisión entre 0 % y 100 %.' });
   }
 
   try {
@@ -110,13 +122,13 @@ router.put('/admin/tarifas', requireAdmin, adminActionRateLimit, async (req: Req
           actorId,
           'admin',
           'configuracion_tarifas_actualizada',
-          'Actualizó tarifas por kilómetro; los montos se muestran en bolívares según la tasa BCV.'
+          `Actualizó tarifas y comisión de Llévalo (${tarifas.comisionPorcentaje}%); los montos se muestran en bolívares según la tasa BCV.`
         );
       } catch (activityError) {
         console.error('No se pudo registrar la actualización de tarifas:', activityError);
       }
     }
-    res.json({ tarifas: tarifasParaCliente(tarifas) });
+    res.json({ tarifas: tarifasParaAdmin(tarifas) });
   } catch (error) {
     console.error('Error al guardar tarifas:', error);
     res.status(500).json({ error: 'No se pudieron guardar las tarifas.' });

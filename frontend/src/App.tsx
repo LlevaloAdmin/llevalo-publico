@@ -441,6 +441,7 @@ interface ConfiguracionTarifas {
   viajesLargosPorKm: number;
   viajesLargosDesdeKm: number;
   tarifaMinima: number;
+  comisionPorcentaje?: number;
 }
 
 interface TasasCambio {
@@ -777,7 +778,8 @@ export default function App() {
     viajesDesde1KmPorKm: 0.28,
     viajesLargosPorKm: 0.38,
     viajesLargosDesdeKm: 25,
-    tarifaMinima: 1.5
+    tarifaMinima: 1.5,
+    comisionPorcentaje: 0
   });
 
   const costoPorKm = serviceType === 'viajes'
@@ -5860,17 +5862,20 @@ export default function App() {
                   ['enviosPorKm', 'Envíos por kilómetro (USD)'],
                   ['viajesDesde1KmPorKm', `Viajes desde 1 km y menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
                   ['viajesLargosPorKm', `Viajes largos desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                  ['tarifaMinima', 'Tarifa mínima (USD)']
+                  ['tarifaMinima', 'Tarifa mínima (USD)'],
+                  ['comisionPorcentaje', 'Comisión de Llévalo (%)']
                 ] as const).map(([field, label]) => (
                   <label key={field} className="text-xs font-semibold">
                     {label}
                     <input
                       type="number"
-                      min="0.01"
-                      max="1000"
+                      min={field === 'comisionPorcentaje' ? '0' : '0.01'}
+                      max={field === 'comisionPorcentaje' ? '100' : '1000'}
                       step="0.01"
                       required
-                      value={configuracionTarifasAdmin[field]}
+                      value={field === 'comisionPorcentaje'
+                        ? configuracionTarifasAdmin.comisionPorcentaje ?? 0
+                        : configuracionTarifasAdmin[field]}
                       onChange={event => setConfiguracionTarifasAdmin(current => ({ ...current, [field]: Number(event.target.value) }))}
                       className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`}
                     />
@@ -5881,7 +5886,7 @@ export default function App() {
                     <p className="text-sm font-bold">1 USD = {formatoMoneda(convertirDolares(1, tasasCambio))} <span className="text-[10px] font-normal text-slate-500">· Tasa BCV actualizada {new Date(tasasCambio.actualizadoEn).toLocaleString('es-VE')}</span></p>
                   )}
                   {tasasCambio?.desactualizada && <p className="mt-1 text-amber-600 dark:text-amber-300">Mostrando la última tasa disponible; la actualización externa falló.</p>}
-                  <p className="mt-1">Las tarifas se calculan en USD y se muestran en bolívares a tasa BCV. Los viajes menores de 1 km cobran la tarifa mínima; desde 1 km se aplica la tarifa por kilómetro, y desde 25 km la tarifa de viaje largo. Las carreras conservan la tarifa mínima como piso.</p>
+                  <p className="mt-1">Las tarifas se calculan en USD y se muestran en bolívares a tasa BCV. La comisión se descuenta de la tarifa calculada para mostrar la ganancia neta al repartidor; no cambia el total cobrado al cliente. Los descuentos de campaña se mantienen aparte.</p>
                 </div>
                 {errorTarifas && <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200 sm:col-span-2">{errorTarifas}</p>}
                 <button type="submit" disabled={!configuracionTarifas || cargandoTarifas} className="rounded-xl bg-[#FF5722] px-5 py-3 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-2">
