@@ -4768,11 +4768,11 @@ export default function App() {
                         <button type="button" aria-pressed={modoSeleccionMapa === 'origen'} onClick={() => activarSeleccionMapa('origen')} className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${modoSeleccionMapa === 'origen' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-600 border-emerald-200'}`}>Mapa</button>
                         </div>
                       {sugerenciasOrigen.length > 0 && (
-                        <div className={`absolute left-0 right-0 top-full z-30 mt-1 max-h-36 w-full max-w-full overflow-y-auto rounded-xl border shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100'}`}>
+                          <div role="listbox" aria-label="Direcciones de origen" className={`absolute left-0 right-0 top-full z-30 mt-1 max-h-[min(9.125rem,35dvh)] w-full max-w-full touch-pan-y overflow-y-auto overscroll-contain rounded-xl border shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100'}`}>
                           {sugerenciasOrigen.map((s, idx) => (
-                            <button type="button" key={`${s.display_name}-${idx}`} onClick={() => seleccionarSugerencia(s, 'origen')} className={`w-full p-2 text-left text-xs cursor-pointer border-b last:border-0 ${darkMode ? 'hover:bg-slate-800 border-slate-800 text-slate-200' : 'hover:bg-orange-50 border-orange-50 text-slate-700'}`}>
-                              <span className="block">{s.display_name}</span>
-                              <span className="mt-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[9px] uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">{etiquetasTipoDireccion[s.tipo] || 'Ubicación'}</span>
+                              <button type="button" role="option" aria-selected="false" title={s.display_name} key={`${s.display_name}-${idx}`} onClick={() => seleccionarSugerencia(s, 'origen')} className={`flex h-10.5 w-full shrink-0 items-center gap-2 overflow-hidden border-b px-2 text-left text-xs last:border-0 ${darkMode ? 'hover:bg-slate-800 border-slate-800 text-slate-200' : 'hover:bg-orange-50 border-orange-50 text-slate-700'}`}>
+                                <span className="min-w-0 flex-1 truncate whitespace-nowrap">{s.display_name}</span>
+                                <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">{etiquetasTipoDireccion[s.tipo] || 'Ubicación'}</span>
                             </button>
                           ))}
                         </div>
@@ -4792,11 +4792,11 @@ export default function App() {
                         <button type="button" aria-pressed={modoSeleccionMapa === 'destino'} onClick={() => activarSeleccionMapa('destino')} className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${modoSeleccionMapa === 'destino' ? 'bg-red-600 text-white' : 'bg-red-50 text-red-600 border-red-200'}`}>Mapa</button>
                         </div>
                       {sugerenciasDestino.length > 0 && (
-                        <div className={`absolute left-0 right-0 top-full z-30 mt-1 max-h-36 w-full max-w-full overflow-y-auto rounded-xl border shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100'}`}>
+                          <div role="listbox" aria-label="Direcciones de destino" className={`absolute left-0 right-0 top-full z-30 mt-1 max-h-[min(9.125rem,35dvh)] w-full max-w-full touch-pan-y overflow-y-auto overscroll-contain rounded-xl border shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100'}`}>
                           {sugerenciasDestino.map((s, idx) => (
-                            <button type="button" key={`${s.display_name}-${idx}`} onClick={() => seleccionarSugerencia(s, 'destino')} className={`w-full p-2 text-left text-xs cursor-pointer border-b last:border-0 ${darkMode ? 'hover:bg-slate-800 border-slate-800 text-slate-200' : 'hover:bg-orange-50 border-orange-50 text-slate-700'}`}>
-                              <span className="block">{s.display_name}</span>
-                              <span className="mt-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[9px] uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">{etiquetasTipoDireccion[s.tipo] || 'Ubicación'}</span>
+                              <button type="button" role="option" aria-selected="false" title={s.display_name} key={`${s.display_name}-${idx}`} onClick={() => seleccionarSugerencia(s, 'destino')} className={`flex h-10.5 w-full shrink-0 items-center gap-2 overflow-hidden border-b px-2 text-left text-xs last:border-0 ${darkMode ? 'hover:bg-slate-800 border-slate-800 text-slate-200' : 'hover:bg-orange-50 border-orange-50 text-slate-700'}`}>
+                                <span className="min-w-0 flex-1 truncate whitespace-nowrap">{s.display_name}</span>
+                                <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">{etiquetasTipoDireccion[s.tipo] || 'Ubicación'}</span>
                             </button>
                           ))}
                         </div>
@@ -4938,9 +4938,11 @@ export default function App() {
                                     </button>
                                   </div>
                                   {sugerenciasOrigen.length > 0 && (
-                                    <div className={`absolute left-0 right-0 top-full z-40 mt-1 max-h-36 overflow-y-auto rounded-2xl border shadow-lg ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-orange-100 bg-white'}`}>
+                                    <div role="listbox" aria-label="Direcciones de origen" className={`absolute left-0 right-0 top-full z-40 mt-1 max-h-[min(9.125rem,35dvh)] touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border shadow-lg ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-orange-100 bg-white'}`}>
                                       {sugerenciasOrigen.map((sugerencia, indice) => (
-                                        <button type="button" key={`${sugerencia.display_name}-${indice}`} onClick={() => seleccionarSugerencia(sugerencia, 'origen')} className={`block w-full border-b p-2 text-left text-xs last:border-0 ${darkMode ? 'border-slate-800 text-slate-200 hover:bg-slate-800' : 'border-orange-50 text-slate-700 hover:bg-orange-50'}`}>{sugerencia.display_name}</button>
+                                        <button type="button" role="option" aria-selected="false" title={sugerencia.display_name} key={`${sugerencia.display_name}-${indice}`} onClick={() => seleccionarSugerencia(sugerencia, 'origen')} className={`flex h-10.5 w-full shrink-0 items-center overflow-hidden border-b px-2 text-left text-xs last:border-0 ${darkMode ? 'border-slate-800 text-slate-200 hover:bg-slate-800' : 'border-orange-50 text-slate-700 hover:bg-orange-50'}`}>
+                                          <span className="block min-w-0 flex-1 truncate whitespace-nowrap">{sugerencia.display_name}</span>
+                                        </button>
                                       ))}
                                     </div>
                                   )}
@@ -4959,9 +4961,11 @@ export default function App() {
                                     </button>
                                   </div>
                                   {sugerenciasDestino.length > 0 && (
-                                    <div className={`absolute left-0 right-0 top-full z-40 mt-1 max-h-36 overflow-y-auto rounded-2xl border shadow-lg ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-orange-100 bg-white'}`}>
+                                    <div role="listbox" aria-label="Direcciones de destino" className={`absolute left-0 right-0 top-full z-40 mt-1 max-h-[min(9.125rem,35dvh)] touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border shadow-lg ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-orange-100 bg-white'}`}>
                                       {sugerenciasDestino.map((sugerencia, indice) => (
-                                        <button type="button" key={`${sugerencia.display_name}-${indice}`} onClick={() => seleccionarSugerencia(sugerencia, 'destino')} className={`block w-full border-b p-2 text-left text-xs last:border-0 ${darkMode ? 'border-slate-800 text-slate-200 hover:bg-slate-800' : 'border-orange-50 text-slate-700 hover:bg-orange-50'}`}>{sugerencia.display_name}</button>
+                                        <button type="button" role="option" aria-selected="false" title={sugerencia.display_name} key={`${sugerencia.display_name}-${indice}`} onClick={() => seleccionarSugerencia(sugerencia, 'destino')} className={`flex h-10.5 w-full shrink-0 items-center overflow-hidden border-b px-2 text-left text-xs last:border-0 ${darkMode ? 'border-slate-800 text-slate-200 hover:bg-slate-800' : 'border-orange-50 text-slate-700 hover:bg-orange-50'}`}>
+                                          <span className="block min-w-0 flex-1 truncate whitespace-nowrap">{sugerencia.display_name}</span>
+                                        </button>
                                       ))}
                                     </div>
                                   )}
