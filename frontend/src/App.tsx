@@ -4841,37 +4841,6 @@ export default function App() {
                                     </button>
                                   ))}
                                 </div>
-                                <section aria-labelledby="solicitud-vehiculo-title">
-                                  <div className="mb-2">
-                                    <h3 id="solicitud-vehiculo-title" className="text-sm font-black">Elige el vehículo</h3>
-                                    <p className="mt-0.5 text-[11px] text-slate-500">La tarifa depende del servicio, la distancia y el vehículo.</p>
-                                  </div>
-                                  <div className="grid grid-cols-2 gap-3">
-                                    {([
-                                      { tipo: 'moto' as const, etiqueta: 'Moto', detalle: 'Ideal para envíos', Icono: Bike },
-                                      { tipo: 'carro' as const, etiqueta: 'Carro', detalle: 'Más espacio para tu servicio', Icono: CarFront }
-                                    ]).map(({ tipo, etiqueta, detalle, Icono }) => (
-                                      <button
-                                        key={tipo}
-                                        type="button"
-                                        aria-pressed={tipoVehiculoSolicitud === tipo}
-                                        onClick={() => setTipoVehiculoSolicitud(tipo)}
-                                        className={`flex min-h-24 items-center gap-3 rounded-2xl border p-3 text-left transition ${tipoVehiculoSolicitud === tipo ? 'border-[#FF5722] bg-orange-50 shadow-sm dark:bg-orange-950/30' : darkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}
-                                      >
-                                        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tipoVehiculoSolicitud === tipo ? 'bg-[#FF5722] text-white' : darkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
-                                          <Icono size={21} />
-                                        </span>
-                                        <span>
-                                          <span className={`block text-sm font-black ${tipoVehiculoSolicitud === tipo ? 'text-[#D84315] dark:text-orange-300' : ''}`}>{etiqueta}</span>
-                                          <span className="mt-0.5 block text-[10px] text-slate-500">{detalle}</span>
-                                        </span>
-                                      </button>
-                                    ))}
-                                  </div>
-                                  <p className={`mt-2 rounded-xl px-3 py-2 text-[10px] font-semibold ${darkMode ? 'bg-slate-900 text-slate-400' : 'bg-slate-50 text-slate-500'}`}>
-                                    Tarifa mínima: ${(configuracionTarifas?.tarifaMinima ?? 1.5).toFixed(2)} USD. El total se calculará al marcar la ruta.
-                                  </p>
-                                </section>
                                 <button type="button" onClick={() => { setPasoSolicitud('ruta'); void cargarConfiguracionPago(); void cargarCampanasDisponibles(); }} className="w-full rounded-2xl bg-[#FF5722] px-5 py-3.5 text-sm font-black text-white shadow-lg transition hover:bg-[#F4511E]">
                                   Aceptar y elegir direcciones <ArrowRight size={17} className="ml-1 inline" />
                                 </button>
@@ -4982,6 +4951,37 @@ export default function App() {
                                 <p role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
                                   {errorRuta || errorGeocoding || errorUbicacion}
                                 </p>
+                              )}
+
+                              {rutaCompletaLista && (
+                                <section aria-labelledby="solicitud-vehiculo-title" className={`rounded-2xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-white'}`}>
+                                  <div className="mb-2 flex items-center justify-between gap-2">
+                                    <div>
+                                      <h3 id="solicitud-vehiculo-title" className="text-xs font-black">Elige el vehículo</h3>
+                                      <p className="mt-0.5 text-[10px] text-slate-500">Selecciona después de confirmar la ruta.</p>
+                                    </div>
+                                    <p className="shrink-0 text-right text-xs font-black text-[#FF5722]">{tarifaEnBolivares || `$${tarifaTotal} USD`}</p>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-2">
+                                    {([
+                                      { tipo: 'moto' as const, etiqueta: 'Moto', Icono: Bike },
+                                      { tipo: 'carro' as const, etiqueta: 'Carro', Icono: CarFront }
+                                    ]).map(({ tipo, etiqueta, Icono }) => (
+                                      <button
+                                        key={tipo}
+                                        type="button"
+                                        aria-pressed={tipoVehiculoSolicitud === tipo}
+                                        onClick={() => setTipoVehiculoSolicitud(tipo)}
+                                        className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-black transition ${tipoVehiculoSolicitud === tipo ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : darkMode ? 'border-slate-700 bg-slate-950 text-slate-300' : 'border-slate-200 bg-slate-50 text-slate-600'}`}
+                                      >
+                                        <Icono size={17} /> {etiqueta}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  <p className="mt-2 text-[10px] text-slate-500">
+                                    {tipoVehiculoSolicitud === 'carro' ? 'Carro' : 'Moto'} · ${costoPorKm.toFixed(2)}/km · mínimo ${tarifaMinima.toFixed(2)} USD
+                                  </p>
+                                </section>
                               )}
 
                               <div className="flex items-center justify-between gap-2">
