@@ -612,8 +612,10 @@ router.post('/', (0, auth_1.requireRole)('cliente'), async (req, res) => {
         console.error('No se pudo cargar la configuración de tarifas al crear un pedido:', error);
         return res.status(503).json({ error: 'No se pudieron cargar las tarifas actuales.' });
     }
-    const montoCalculado = (0, pricing_1.calcularTarifa)(tipo_servicio, distancia, tarifas, tipoVehiculo ?? 'moto');
-    const gananciaRepartidor = (0, pricing_1.calcularGananciaRepartidor)(montoCalculado, tarifas.comisionPorcentaje);
+    const tipoVehiculoCalculado = tipoVehiculo ?? 'moto';
+    const montoCalculado = (0, pricing_1.calcularTarifa)(tipo_servicio, distancia, tarifas, tipoVehiculoCalculado);
+    const comisionPorcentaje = (0, pricing_1.comisionPorTipoVehiculo)(tipoVehiculoCalculado, tarifas);
+    const gananciaRepartidor = (0, pricing_1.calcularGananciaRepartidor)(montoCalculado, comisionPorcentaje);
     if (!serviciosPermitidos.includes(tipo_servicio) || !tipoVehiculo
         || typeof descripcion !== 'string' || !descripcion.trim() || descripcion.length > 500
         || !origenTexto || origenTexto.length > 300

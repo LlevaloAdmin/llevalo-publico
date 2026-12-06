@@ -36,6 +36,9 @@ const tarifasParaCliente = (tarifas: ConfiguracionTarifas) => ({
   viajesLargosPorKm: tarifas.viajesLargosPorKm,
   viajesLargosDesdeKm: tarifas.viajesLargosDesdeKm,
   tarifaMinima: tarifas.tarifaMinima,
+  carroTarifaMinima: tarifas.carroTarifaMinima,
+  enviosMotoTarifaMinima: tarifas.enviosMotoTarifaMinima,
+  enviosCarroTarifaMinima: tarifas.enviosCarroTarifaMinima,
   carroPorKm: tarifas.carroEnviosPorKm,
   carroEnviosPorKm: tarifas.carroEnviosPorKm,
   carroViajesDesde1KmPorKm: tarifas.carroViajesDesde1KmPorKm,
@@ -47,7 +50,9 @@ const tarifasParaCliente = (tarifas: ConfiguracionTarifas) => ({
 
 const tarifasParaAdmin = (tarifas: ConfiguracionTarifas) => ({
   ...tarifasParaCliente(tarifas),
-  comisionPorcentaje: tarifas.comisionPorcentaje
+  comisionPorcentaje: tarifas.comisionMotoPorcentaje,
+  comisionMotoPorcentaje: tarifas.comisionMotoPorcentaje,
+  comisionCarroPorcentaje: tarifas.comisionCarroPorcentaje
 });
 
 router.use(requireAuth);
@@ -111,13 +116,18 @@ router.put('/admin/tarifas', requireAdmin, adminActionRateLimit, async (req: Req
     viajesDesde1KmPorKm: body.viajesDesde1KmPorKm ?? body.viajesLargoPorKm,
     viajesLargosPorKm: body.viajesLargosPorKm ?? body.viajesCortoPorKm,
     tarifaMinima: body.tarifaMinima,
+    carroTarifaMinima: body.carroTarifaMinima ?? body.tarifaMinima,
+    enviosMotoTarifaMinima: body.enviosMotoTarifaMinima ?? body.tarifaMinima,
+    enviosCarroTarifaMinima: body.enviosCarroTarifaMinima ?? body.tarifaMinima,
     carroEnviosPorKm: body.carroEnviosPorKm ?? body.carroPorKm,
     carroViajesDesde1KmPorKm: body.carroViajesDesde1KmPorKm ?? body.carroPorKm,
     carroViajesLargosPorKm: body.carroViajesLargosPorKm ?? body.carroPorKm,
-    comisionPorcentaje: body.comisionPorcentaje
+    comisionPorcentaje: body.comisionMotoPorcentaje ?? body.comisionPorcentaje,
+    comisionMotoPorcentaje: body.comisionMotoPorcentaje ?? body.comisionPorcentaje,
+    comisionCarroPorcentaje: body.comisionCarroPorcentaje ?? body.comisionPorcentaje
   };
   if (!esConfiguracionTarifasValida(configuracionRecibida)) {
-    return res.status(400).json({ error: 'Revisa las tarifas y configura una comisión entre 0 % y 100 %.' });
+    return res.status(400).json({ error: 'Revisa las tarifas y configura cada comisión entre 0 % y 100 %.' });
   }
 
   try {
@@ -129,7 +139,7 @@ router.put('/admin/tarifas', requireAdmin, adminActionRateLimit, async (req: Req
           actorId,
           'admin',
           'configuracion_tarifas_actualizada',
-          `Actualizó tarifas y comisión de Llévalo (${tarifas.comisionPorcentaje}%); los montos se muestran en bolívares según la tasa BCV.`
+          `Actualizó tarifas y comisiones de Llévalo (moto ${tarifas.comisionMotoPorcentaje} %, carro ${tarifas.comisionCarroPorcentaje} %); los montos se muestran en bolívares según la tasa BCV.`
         );
       } catch (activityError) {
         console.error('No se pudo registrar la actualización de tarifas:', activityError);

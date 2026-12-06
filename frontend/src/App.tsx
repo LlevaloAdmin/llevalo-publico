@@ -472,11 +472,16 @@ interface ConfiguracionTarifas {
   viajesLargosPorKm: number;
   viajesLargosDesdeKm: number;
   tarifaMinima: number;
+  carroTarifaMinima?: number;
+  enviosMotoTarifaMinima?: number;
+  enviosCarroTarifaMinima?: number;
   carroEnviosPorKm: number;
   carroViajesDesde1KmPorKm: number;
   carroViajesLargosPorKm: number;
   carroPorKm?: number;
   comisionPorcentaje?: number;
+  comisionMotoPorcentaje?: number;
+  comisionCarroPorcentaje?: number;
 }
 
 interface TasasCambio {
@@ -618,7 +623,7 @@ export default function App() {
   const historialNavegacionRef = useRef<Tab[]>([]);
   const [serviceType, setServiceType] = useState<TipoServicio>('envios');
   const [tipoVehiculoSolicitud, setTipoVehiculoSolicitud] = useState<'moto' | 'carro'>('moto');
-  const [pasoSolicitud, setPasoSolicitud] = useState<'tipo' | 'ruta' | 'pago' | null>(null);
+  const [pasoSolicitud, setPasoSolicitud] = useState<'tipo' | 'ruta' | 'vehiculo' | 'pago' | null>(null);
   
   const [preferenciaTema, setPreferenciaTema] = useState<PreferenciaTema>(() => {
     const stored = localStorage.getItem('llevalo_theme_preference');
@@ -861,11 +866,16 @@ export default function App() {
     viajesLargosPorKm: 0.38,
     viajesLargosDesdeKm: 25,
     tarifaMinima: 1.5,
+    carroTarifaMinima: 1.5,
+    enviosMotoTarifaMinima: 1.5,
+    enviosCarroTarifaMinima: 1.5,
     carroEnviosPorKm: 0.75,
     carroViajesDesde1KmPorKm: 0.75,
     carroViajesLargosPorKm: 0.75,
     carroPorKm: 0.75,
-    comisionPorcentaje: 0
+    comisionPorcentaje: 0,
+    comisionMotoPorcentaje: 0,
+    comisionCarroPorcentaje: 0
   });
 
   const costoPorKm = tipoVehiculoSolicitud === 'carro'
@@ -879,7 +889,13 @@ export default function App() {
       ? configuracionTarifas?.viajesLargosPorKm ?? 0.38
       : configuracionTarifas?.viajesDesde1KmPorKm ?? 0.28)
     : configuracionTarifas?.enviosPorKm ?? 0.5;
-  const tarifaMinima = configuracionTarifas?.tarifaMinima ?? 1.5;
+  const tarifaMinima = serviceType === 'viajes'
+    ? tipoVehiculoSolicitud === 'carro'
+      ? configuracionTarifas?.carroTarifaMinima ?? configuracionTarifas?.tarifaMinima ?? 1.5
+      : configuracionTarifas?.tarifaMinima ?? 1.5
+    : tipoVehiculoSolicitud === 'carro'
+      ? configuracionTarifas?.enviosCarroTarifaMinima ?? configuracionTarifas?.tarifaMinima ?? 1.5
+      : configuracionTarifas?.enviosMotoTarifaMinima ?? configuracionTarifas?.tarifaMinima ?? 1.5;
   const tarifaTotal = rutaCompletaLista
     ? (serviceType === 'viajes' && distanciaKm < 1
       ? tarifaMinima
@@ -4815,10 +4831,10 @@ export default function App() {
                           <header className={`mx-auto flex w-full max-w-6xl items-center justify-between gap-3 border-b pb-3 ${darkMode ? 'border-slate-800' : 'border-orange-100'}`}>
                             <div>
                               <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#FF5722]">
-                                {pasoSolicitud === 'tipo' ? 'Paso 1 de 3' : pasoSolicitud === 'ruta' ? 'Paso 2 de 3' : 'Paso 3 de 3'}
+                                {pasoSolicitud === 'tipo' ? 'Paso 1 de 4' : pasoSolicitud === 'ruta' ? 'Paso 2 de 4' : pasoSolicitud === 'vehiculo' ? 'Paso 3 de 4' : 'Paso 4 de 4'}
                               </p>
                               <h2 id="solicitud-title" className="mt-1 text-lg font-black md:text-2xl">
-                                {pasoSolicitud === 'tipo' ? '¿Qué necesitas hoy?' : pasoSolicitud === 'ruta' ? 'Indica la ruta' : 'Confirma tu pago'}
+                                {pasoSolicitud === 'tipo' ? '¿Qué necesitas hoy?' : pasoSolicitud === 'ruta' ? 'Indica la ruta' : pasoSolicitud === 'vehiculo' ? 'Elige el vehículo' : 'Confirma tu pago'}
                               </h2>
                             </div>
                             <button type="button" aria-label="Volver al inicio" onClick={() => { setPasoSolicitud(null); navegarA('home'); }} className={`rounded-2xl border p-2.5 ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}>
@@ -4953,41 +4969,64 @@ export default function App() {
                                 </p>
                               )}
 
-                              {rutaCompletaLista && (
-                                <section aria-labelledby="solicitud-vehiculo-title" className={`rounded-2xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-white'}`}>
-                                  <div className="mb-2 flex items-center justify-between gap-2">
-                                    <div>
-                                      <h3 id="solicitud-vehiculo-title" className="text-xs font-black">Elige el vehículo</h3>
-                                      <p className="mt-0.5 text-[10px] text-slate-500">Selecciona después de confirmar la ruta.</p>
-                                    </div>
-                                    <p className="shrink-0 text-right text-xs font-black text-[#FF5722]">{tarifaEnBolivares || `$${tarifaTotal} USD`}</p>
+                              <div className="flex items-center justify-between gap-2">
+                                <button type="button" onClick={() => setPasoSolicitud('tipo')} className={`shrink-0 rounded-2xl border px-3 py-2.5 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}><ArrowLeft size={15} className="mr-1 inline" /> Atrás</button>
+                                <span className="min-w-0 text-center text-[10px] font-semibold text-slate-500">{rutaCompletaLista ? `${distanciaKm} km · ~${tiempoEstimadoMin} min` : modoSeleccionMapa === 'origen' ? 'Toca el mapa para elegir el origen' : modoSeleccionMapa === 'destino' ? 'Toca el mapa para elegir el destino' : ''}</span>
+                                <button type="button" disabled={!rutaCompletaLista || esperandoNombreDireccion || distanciaKm <= 0 || tiempoEstimadoMin <= 0} onClick={() => setPasoSolicitud('vehiculo')} className="shrink-0 rounded-2xl bg-[#FF5722] px-3 py-2.5 text-xs font-black text-white shadow-md disabled:cursor-not-allowed disabled:opacity-50">Confirmar ubicaciones <ArrowRight size={15} className="ml-1 inline" /></button>
+                              </div>
+                            </div>
+                          )}
+
+                          {pasoSolicitud === 'vehiculo' && (
+                            <div className="flex flex-1 items-center justify-center py-6">
+                              <div className="w-full max-w-xl space-y-5">
+                                <div className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-100 bg-white'}`}>
+                                  <p className="text-[10px] font-black uppercase tracking-wide text-[#FF5722]">Ubicaciones confirmadas</p>
+                                  <p className="mt-2 text-xs font-semibold">{origenInput} <ArrowRight size={13} className="mx-1 inline text-slate-400" /> {destinoInput}</p>
+                                  <p className="mt-1 text-[10px] text-slate-500">{distanciaKm} km · aproximadamente {tiempoEstimadoMin} min</p>
+                                </div>
+                                <section aria-labelledby="solicitud-vehiculo-title">
+                                  <div className="mb-3">
+                                    <h3 id="solicitud-vehiculo-title" className="text-sm font-black">¿Qué vehículo prefieres?</h3>
+                                    <p className="mt-0.5 text-[11px] text-slate-500">El precio se ajusta según el vehículo y la ruta confirmada.</p>
                                   </div>
-                                  <div className="grid grid-cols-2 gap-2">
+                                  <div className="grid gap-3 sm:grid-cols-2">
                                     {([
-                                      { tipo: 'moto' as const, etiqueta: 'Moto', Icono: Bike },
-                                      { tipo: 'carro' as const, etiqueta: 'Carro', Icono: CarFront }
-                                    ]).map(({ tipo, etiqueta, Icono }) => (
+                                      { tipo: 'moto' as const, etiqueta: 'Moto', detalle: 'Tarifa de moto', Icono: Bike },
+                                      { tipo: 'carro' as const, etiqueta: 'Carro', detalle: 'Tarifa de carro', Icono: CarFront }
+                                    ]).map(({ tipo, etiqueta, detalle, Icono }) => (
                                       <button
                                         key={tipo}
                                         type="button"
                                         aria-pressed={tipoVehiculoSolicitud === tipo}
                                         onClick={() => setTipoVehiculoSolicitud(tipo)}
-                                        className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-black transition ${tipoVehiculoSolicitud === tipo ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : darkMode ? 'border-slate-700 bg-slate-950 text-slate-300' : 'border-slate-200 bg-slate-50 text-slate-600'}`}
+                                        className={`flex min-h-28 items-center gap-4 rounded-2xl border p-4 text-left transition ${tipoVehiculoSolicitud === tipo ? 'border-[#FF5722] bg-orange-50 shadow-sm dark:bg-orange-950/30' : darkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}
                                       >
-                                        <Icono size={17} /> {etiqueta}
+                                        <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${tipoVehiculoSolicitud === tipo ? 'bg-[#FF5722] text-white' : darkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
+                                          <Icono size={23} />
+                                        </span>
+                                        <span>
+                                          <span className={`block text-sm font-black ${tipoVehiculoSolicitud === tipo ? 'text-[#D84315] dark:text-orange-300' : ''}`}>{etiqueta}</span>
+                                          <span className="mt-1 block text-[10px] text-slate-500">{detalle}</span>
+                                        </span>
                                       </button>
                                     ))}
                                   </div>
-                                  <p className="mt-2 text-[10px] text-slate-500">
-                                    {tipoVehiculoSolicitud === 'carro' ? 'Carro' : 'Moto'} · ${costoPorKm.toFixed(2)}/km · mínimo ${tarifaMinima.toFixed(2)} USD
-                                  </p>
                                 </section>
-                              )}
-
-                              <div className="flex items-center justify-between gap-2">
-                                <button type="button" onClick={() => setPasoSolicitud('tipo')} className={`shrink-0 rounded-2xl border px-3 py-2.5 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}><ArrowLeft size={15} className="mr-1 inline" /> Atrás</button>
-                                <span className="min-w-0 text-center text-[10px] font-semibold text-slate-500">{rutaCompletaLista ? `${distanciaKm} km · ~${tiempoEstimadoMin} min` : modoSeleccionMapa === 'origen' ? 'Toca el mapa para elegir el origen' : modoSeleccionMapa === 'destino' ? 'Toca el mapa para elegir el destino' : ''}</span>
-                                <button type="button" disabled={!rutaCompletaLista || esperandoNombreDireccion || distanciaKm <= 0 || tiempoEstimadoMin <= 0} onClick={() => { setPasoSolicitud('pago'); void cargarConfiguracionPago(); void cargarCampanasDisponibles(); }} className="shrink-0 rounded-2xl bg-[#FF5722] px-3 py-2.5 text-xs font-black text-white shadow-md disabled:cursor-not-allowed disabled:opacity-50">Continuar <ArrowRight size={15} className="ml-1 inline" /></button>
+                                <div className={`flex items-center justify-between gap-3 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-orange-50/60'}`}>
+                                  <div>
+                                    <p className="text-[10px] font-bold text-slate-500">Tarifa por km · ${costoPorKm.toFixed(2)}/km</p>
+                                    <p className="mt-1 text-sm font-black">Total de la ruta</p>
+                                  </div>
+                                  <div className="text-right">
+                                    <p className="text-lg font-black text-[#FF5722]">{tarifaEnBolivares || `$${tarifaTotal} USD`}</p>
+                                    <p className="text-[10px] text-slate-500">Mínimo ${tarifaMinima.toFixed(2)} USD</p>
+                                  </div>
+                                </div>
+                                <div className="flex gap-3">
+                                  <button type="button" onClick={() => setPasoSolicitud('ruta')} className={`flex-1 rounded-2xl border px-4 py-3 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}><ArrowLeft size={15} className="mr-1 inline" /> Volver a ubicaciones</button>
+                                  <button type="button" onClick={() => setPasoSolicitud('pago')} className="flex-1 rounded-2xl bg-[#FF5722] px-4 py-3 text-xs font-black text-white shadow-md">Continuar al pago <ArrowRight size={15} className="ml-1 inline" /></button>
+                                </div>
                               </div>
                             </div>
                           )}
@@ -5064,7 +5103,7 @@ export default function App() {
                                 {errorPago && <p role="alert" className="text-xs font-semibold text-red-600">{errorPago}</p>}
 
                                 <div className="flex gap-3">
-                                  <button type="button" onClick={() => setPasoSolicitud('ruta')} className={`flex-1 rounded-2xl border px-4 py-3 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}><ArrowLeft size={15} className="mr-1 inline" /> Volver al mapa</button>
+                                  <button type="button" onClick={() => setPasoSolicitud('vehiculo')} className={`flex-1 rounded-2xl border px-4 py-3 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}><ArrowLeft size={15} className="mr-1 inline" /> Volver al vehículo</button>
                                   <button type="button" disabled={!rutaCompletaLista || !pagoPedidoCompleto || enviandoPedido || cargandoTarifas || !configuracionTarifas || (!campanaCubreTotal && metodoPagoViaje === 'pago_movil' && !tasasCambio) || cargandoConfiguracionPago} onClick={() => void handleCrearPedido()} className="flex-1 rounded-2xl bg-[#FF5722] px-4 py-3 text-xs font-black text-white shadow-md disabled:cursor-not-allowed disabled:opacity-50">
                                     {enviandoPedido ? 'Enviando…' : campanaCubreTotal ? 'Usar promoción' : 'Enviar a revisión'}
                                   </button>
@@ -6135,20 +6174,26 @@ export default function App() {
                   ['carroEnviosPorKm', 'Carro · Envíos por kilómetro (USD)'],
                   ['carroViajesDesde1KmPorKm', `Carro · Viajes menores de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
                   ['carroViajesLargosPorKm', `Carro · Viajes desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                  ['tarifaMinima', 'Tarifa mínima (USD)'],
-                  ['comisionPorcentaje', 'Comisión de Llévalo (%)']
+                  ['tarifaMinima', 'Viajes moto · tarifa mínima (USD)'],
+                  ['carroTarifaMinima', 'Viajes carro · tarifa mínima (USD)'],
+                  ['enviosMotoTarifaMinima', 'Envíos moto · tarifa mínima (USD)'],
+                  ['enviosCarroTarifaMinima', 'Envíos carro · tarifa mínima (USD)'],
+                  ['comisionMotoPorcentaje', 'Comisión de Llévalo · Moto (%)'],
+                  ['comisionCarroPorcentaje', 'Comisión de Llévalo · Carro (%)']
                 ] as const).map(([field, label]) => (
                   <label key={field} className="text-xs font-semibold">
                     {label}
                     <input
                       type="number"
-                      min={field === 'comisionPorcentaje' ? '0' : '0.01'}
-                      max={field === 'comisionPorcentaje' ? '100' : '1000'}
+                      min={field === 'comisionMotoPorcentaje' || field === 'comisionCarroPorcentaje' ? '0' : '0.01'}
+                      max={field === 'comisionMotoPorcentaje' || field === 'comisionCarroPorcentaje' ? '100' : '1000'}
                       step="0.01"
                       required
-                      value={field === 'comisionPorcentaje'
-                        ? configuracionTarifasAdmin.comisionPorcentaje ?? 0
-                        : configuracionTarifasAdmin[field]}
+                      value={field === 'comisionMotoPorcentaje'
+                        ? configuracionTarifasAdmin.comisionMotoPorcentaje ?? configuracionTarifasAdmin.comisionPorcentaje ?? 0
+                        : field === 'comisionCarroPorcentaje'
+                          ? configuracionTarifasAdmin.comisionCarroPorcentaje ?? configuracionTarifasAdmin.comisionPorcentaje ?? 0
+                          : configuracionTarifasAdmin[field] ?? configuracionTarifasAdmin.tarifaMinima}
                       onChange={event => setConfiguracionTarifasAdmin(current => ({ ...current, [field]: Number(event.target.value) }))}
                       className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`}
                     />
@@ -6159,7 +6204,7 @@ export default function App() {
                     <p className="text-sm font-bold">1 USD = {formatoMoneda(convertirDolares(1, tasasCambio))} <span className="text-[10px] font-normal text-slate-500">· Tasa BCV actualizada {new Date(tasasCambio.actualizadoEn).toLocaleString('es-VE')}</span></p>
                   )}
                   {tasasCambio?.desactualizada && <p className="mt-1 text-amber-600 dark:text-amber-300">Mostrando la última tasa disponible; la actualización externa falló.</p>}
-                  <p className="mt-1">Las tarifas se calculan en USD y se muestran en bolívares a tasa BCV. La comisión se descuenta de la tarifa calculada para mostrar la ganancia neta al repartidor; no cambia el total cobrado al cliente. Los descuentos de campaña se mantienen aparte.</p>
+                  <p className="mt-1">Las tarifas se calculan en USD y se muestran en bolívares a tasa BCV. La comisión configurada para moto o carro se descuenta de la tarifa para mostrar la ganancia neta del repartidor; no cambia el total cobrado al cliente. Los descuentos de campaña se mantienen aparte.</p>
                 </div>
                 {errorTarifas && <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200 sm:col-span-2">{errorTarifas}</p>}
                 <button type="submit" disabled={!configuracionTarifas || cargandoTarifas} className="rounded-xl bg-[#FF5722] px-5 py-3 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-2">

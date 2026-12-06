@@ -4,7 +4,7 @@ import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { pool } from '../db';
 import { requireAdmin, requireAuth, requireRole } from '../middleware/auth';
-import { calcularGananciaRepartidor, calcularTarifa } from '../utils/pricing';
+import { calcularGananciaRepartidor, calcularTarifa, comisionPorTipoVehiculo } from '../utils/pricing';
 import { obtenerConfiguracionTarifas } from '../utils/pricingSettings';
 import { estadoPagoAlCancelar, metodoPagoRequiereRevisionManual, referenciaPagoValida, solicitudExpirada } from '../utils/payments';
 import { registrarActividad } from '../utils/activity';
@@ -651,8 +651,10 @@ router.post('/', requireRole('cliente'), async (req: Request, res: Response): Pr
     console.error('No se pudo cargar la configuración de tarifas al crear un pedido:', error);
     return res.status(503).json({ error: 'No se pudieron cargar las tarifas actuales.' });
   }
-  const montoCalculado = calcularTarifa(tipo_servicio, distancia, tarifas, tipoVehiculo ?? 'moto');
-  const gananciaRepartidor = calcularGananciaRepartidor(montoCalculado, tarifas.comisionPorcentaje);
+  const tipoVehiculoCalculado = tipoVehiculo ?? 'moto';
+  const montoCalculado = calcularTarifa(tipo_servicio, distancia, tarifas, tipoVehiculoCalculado);
+  const comisionPorcentaje = comisionPorTipoVehiculo(tipoVehiculoCalculado, tarifas);
+  const gananciaRepartidor = calcularGananciaRepartidor(montoCalculado, comisionPorcentaje);
 
   if (!serviciosPermitidos.includes(tipo_servicio) || !tipoVehiculo
     || typeof descripcion !== 'string' || !descripcion.trim() || descripcion.length > 500

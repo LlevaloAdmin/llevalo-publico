@@ -7,11 +7,16 @@ interface ConfiguracionTarifasFila {
   viajes_corto_por_km: string | number;
   viajes_largo_por_km: string | number;
   tarifa_minima: string | number;
+  carro_tarifa_minima: string | number;
+  envios_moto_tarifa_minima: string | number;
+  envios_carro_tarifa_minima: string | number;
   carro_por_km: string | number;
   carro_envios_por_km: string | number;
   carro_viajes_corto_por_km: string | number;
   carro_viajes_largo_por_km: string | number;
   comision_porcentaje: string | number;
+  comision_moto_porcentaje: string | number;
+  comision_carro_porcentaje: string | number;
 }
 
 let configuracionLista: Promise<void> | null = null;
@@ -25,12 +30,19 @@ const asegurarTablaConfiguracion = () => {
         viajes_corto_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.38,
         viajes_largo_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.28,
         tarifa_minima NUMERIC(10, 2) NOT NULL DEFAULT 1.50,
+        carro_tarifa_minima NUMERIC(10, 2) DEFAULT 1.50,
+        envios_moto_tarifa_minima NUMERIC(10, 2) DEFAULT 1.50,
+        envios_carro_tarifa_minima NUMERIC(10, 2) DEFAULT 1.50,
         carro_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.75,
         carro_envios_por_km NUMERIC(10, 2) DEFAULT 0.75,
         carro_viajes_corto_por_km NUMERIC(10, 2) DEFAULT 0.75,
         carro_viajes_largo_por_km NUMERIC(10, 2) DEFAULT 0.75,
         comision_porcentaje NUMERIC(5, 2) NOT NULL DEFAULT 0
           CHECK (comision_porcentaje >= 0 AND comision_porcentaje <= 100),
+        comision_moto_porcentaje NUMERIC(5, 2) DEFAULT 0
+          CHECK (comision_moto_porcentaje >= 0 AND comision_moto_porcentaje <= 100),
+        comision_carro_porcentaje NUMERIC(5, 2) DEFAULT 0
+          CHECK (comision_carro_porcentaje >= 0 AND comision_carro_porcentaje <= 100),
         moneda_visualizacion VARCHAR(8) NOT NULL DEFAULT 'VES'
           CHECK (moneda_visualizacion IN ('VES', 'EUR', 'USDT')),
         actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -43,7 +55,50 @@ const asegurarTablaConfiguracion = () => {
         ADD COLUMN IF NOT EXISTS comision_porcentaje NUMERIC(5, 2) NOT NULL DEFAULT 0
         CHECK (comision_porcentaje >= 0 AND comision_porcentaje <= 100);
       ALTER TABLE configuracion_tarifas
+        ADD COLUMN IF NOT EXISTS comision_moto_porcentaje NUMERIC(5, 2);
+      ALTER TABLE configuracion_tarifas
+        ADD COLUMN IF NOT EXISTS comision_carro_porcentaje NUMERIC(5, 2);
+      UPDATE configuracion_tarifas
+      SET comision_moto_porcentaje = COALESCE(comision_moto_porcentaje, comision_porcentaje, 0),
+          comision_carro_porcentaje = COALESCE(comision_carro_porcentaje, comision_porcentaje, 0)
+      WHERE comision_moto_porcentaje IS NULL OR comision_carro_porcentaje IS NULL;
+      ALTER TABLE configuracion_tarifas
+        ALTER COLUMN comision_moto_porcentaje SET DEFAULT 0,
+        ALTER COLUMN comision_moto_porcentaje SET NOT NULL,
+        ALTER COLUMN comision_carro_porcentaje SET DEFAULT 0,
+        ALTER COLUMN comision_carro_porcentaje SET NOT NULL;
+      ALTER TABLE configuracion_tarifas
+        DROP CONSTRAINT IF EXISTS configuracion_tarifas_comision_moto_porcentaje_check;
+      ALTER TABLE configuracion_tarifas
+        ADD CONSTRAINT configuracion_tarifas_comision_moto_porcentaje_check
+        CHECK (comision_moto_porcentaje >= 0 AND comision_moto_porcentaje <= 100);
+      ALTER TABLE configuracion_tarifas
+        DROP CONSTRAINT IF EXISTS configuracion_tarifas_comision_carro_porcentaje_check;
+      ALTER TABLE configuracion_tarifas
+        ADD CONSTRAINT configuracion_tarifas_comision_carro_porcentaje_check
+        CHECK (comision_carro_porcentaje >= 0 AND comision_carro_porcentaje <= 100);
+      ALTER TABLE configuracion_tarifas
         ADD COLUMN IF NOT EXISTS carro_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.75;
+      ALTER TABLE configuracion_tarifas
+        ADD COLUMN IF NOT EXISTS carro_tarifa_minima NUMERIC(10, 2);
+      ALTER TABLE configuracion_tarifas
+        ADD COLUMN IF NOT EXISTS envios_moto_tarifa_minima NUMERIC(10, 2);
+      ALTER TABLE configuracion_tarifas
+        ADD COLUMN IF NOT EXISTS envios_carro_tarifa_minima NUMERIC(10, 2);
+      UPDATE configuracion_tarifas
+      SET carro_tarifa_minima = COALESCE(carro_tarifa_minima, tarifa_minima, 1.50),
+          envios_moto_tarifa_minima = COALESCE(envios_moto_tarifa_minima, tarifa_minima, 1.50),
+          envios_carro_tarifa_minima = COALESCE(envios_carro_tarifa_minima, tarifa_minima, 1.50)
+      WHERE carro_tarifa_minima IS NULL
+         OR envios_moto_tarifa_minima IS NULL
+         OR envios_carro_tarifa_minima IS NULL;
+      ALTER TABLE configuracion_tarifas
+        ALTER COLUMN carro_tarifa_minima SET DEFAULT 1.50,
+        ALTER COLUMN carro_tarifa_minima SET NOT NULL,
+        ALTER COLUMN envios_moto_tarifa_minima SET DEFAULT 1.50,
+        ALTER COLUMN envios_moto_tarifa_minima SET NOT NULL,
+        ALTER COLUMN envios_carro_tarifa_minima SET DEFAULT 1.50,
+        ALTER COLUMN envios_carro_tarifa_minima SET NOT NULL;
       ALTER TABLE configuracion_tarifas
         ADD COLUMN IF NOT EXISTS carro_envios_por_km NUMERIC(10, 2);
       ALTER TABLE configuracion_tarifas
@@ -85,20 +140,26 @@ const convertirFila = (fila: ConfiguracionTarifasFila): ConfiguracionTarifas => 
   viajesLargosPorKm: Number(fila.viajes_corto_por_km),
   viajesLargosDesdeKm: VIAJES_LARGOS_DESDE_KM,
   tarifaMinima: Number(fila.tarifa_minima),
+  carroTarifaMinima: Number(fila.carro_tarifa_minima),
+  enviosMotoTarifaMinima: Number(fila.envios_moto_tarifa_minima),
+  enviosCarroTarifaMinima: Number(fila.envios_carro_tarifa_minima),
   carroPorKm: Number(fila.carro_por_km),
   carroEnviosPorKm: Number(fila.carro_envios_por_km),
   carroViajesDesde1KmPorKm: Number(fila.carro_viajes_corto_por_km),
   carroViajesLargosPorKm: Number(fila.carro_viajes_largo_por_km),
-  comisionPorcentaje: Number(fila.comision_porcentaje)
+  comisionPorcentaje: Number(fila.comision_porcentaje),
+  comisionMotoPorcentaje: Number(fila.comision_moto_porcentaje),
+  comisionCarroPorcentaje: Number(fila.comision_carro_porcentaje)
 });
 
 export const obtenerConfiguracionTarifas = async (): Promise<ConfiguracionTarifas> => {
   await asegurarTablaConfiguracion();
   const result = await pool.query(
     `SELECT envios_por_km, viajes_corto_por_km, viajes_largo_por_km,
-            tarifa_minima, carro_por_km, carro_envios_por_km,
+            tarifa_minima, carro_tarifa_minima, envios_moto_tarifa_minima,
+            envios_carro_tarifa_minima, carro_por_km, carro_envios_por_km,
             carro_viajes_corto_por_km, carro_viajes_largo_por_km,
-            comision_porcentaje
+            comision_porcentaje, comision_moto_porcentaje, comision_carro_porcentaje
      FROM configuracion_tarifas WHERE id = 1`
   );
   if (!result.rows[0]) return TARIFAS_POR_DEFECTO;
@@ -115,13 +176,16 @@ export const guardarConfiguracionTarifas = async (
          viajes_largo_por_km = $3, tarifa_minima = $4,
          carro_por_km = $5, carro_envios_por_km = $5,
          carro_viajes_corto_por_km = $6, carro_viajes_largo_por_km = $7,
-         comision_porcentaje = $8,
+         carro_tarifa_minima = $8, envios_moto_tarifa_minima = $9,
+         envios_carro_tarifa_minima = $10, comision_porcentaje = $11,
+         comision_moto_porcentaje = $11, comision_carro_porcentaje = $12,
          moneda_visualizacion = 'VES', actualizado_en = CURRENT_TIMESTAMP
      WHERE id = 1
      RETURNING envios_por_km, viajes_corto_por_km, viajes_largo_por_km,
-               tarifa_minima, carro_por_km, carro_envios_por_km,
+               tarifa_minima, carro_tarifa_minima, envios_moto_tarifa_minima,
+               envios_carro_tarifa_minima, carro_por_km, carro_envios_por_km,
                carro_viajes_corto_por_km, carro_viajes_largo_por_km,
-               comision_porcentaje`,
+               comision_porcentaje, comision_moto_porcentaje, comision_carro_porcentaje`,
     [
       configuracion.enviosPorKm,
       configuracion.viajesLargosPorKm,
@@ -130,7 +194,11 @@ export const guardarConfiguracionTarifas = async (
       configuracion.carroEnviosPorKm,
       configuracion.carroViajesDesde1KmPorKm,
       configuracion.carroViajesLargosPorKm,
-      configuracion.comisionPorcentaje
+      configuracion.carroTarifaMinima,
+      configuracion.enviosMotoTarifaMinima,
+      configuracion.enviosCarroTarifaMinima,
+      configuracion.comisionMotoPorcentaje,
+      configuracion.comisionCarroPorcentaje
     ]
   );
   return convertirFila(result.rows[0] as ConfiguracionTarifasFila);
