@@ -4035,6 +4035,11 @@ export default function App() {
                 </article>
                 <article className={`landing-info-card ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-white'}`}>
                   <span className="landing-step-number">03</span>
+                  <h3>Elige tu vehículo</h3>
+                  <p>Antes de pagar, selecciona moto o carro y revisa la tarifa correspondiente.</p>
+                </article>
+                <article className={`landing-info-card ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-white'}`}>
+                  <span className="landing-step-number">04</span>
                   <h3>Confirma y sigue</h3>
                   <p>Envía tu referencia de Pago Móvil y mantente al tanto del servicio.</p>
                 </article>
@@ -4980,14 +4985,6 @@ export default function App() {
                           {pasoSolicitud === 'vehiculo' && (
                             <div className="flex flex-1 items-center justify-center py-6">
                               <div className="w-full max-w-xl space-y-5">
-                                <div className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-100 bg-white'}`}>
-                                  <p className="text-xs font-semibold">
-                                    {origenInput === 'Ubicación actual' ? 'Origen' : origenInput}
-                                    <ArrowRight size={13} className="mx-1 inline text-slate-400" />
-                                    {destinoInput === 'Ubicación actual' ? 'Destino' : destinoInput}
-                                  </p>
-                                  <p className="mt-1 text-[10px] text-slate-500">{distanciaKm} km · aproximadamente {tiempoEstimadoMin} min</p>
-                                </div>
                                 <section aria-labelledby="solicitud-vehiculo-title">
                                   <div className="mb-3">
                                     <h3 id="solicitud-vehiculo-title" className="text-sm font-black">¿Qué vehículo prefieres?</h3>
@@ -6170,36 +6167,62 @@ export default function App() {
               <div className="space-y-4">
               <form onSubmit={guardarTarifasAdmin} className="grid gap-3 sm:grid-cols-2">
                 {([
-                  ['enviosPorKm', 'Moto · Envíos por kilómetro (USD)'],
-                  ['viajesDesde1KmPorKm', `Moto · Viajes menores de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                  ['viajesLargosPorKm', `Moto · Viajes desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                  ['carroEnviosPorKm', 'Carro · Envíos por kilómetro (USD)'],
-                  ['carroViajesDesde1KmPorKm', `Carro · Viajes menores de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                  ['carroViajesLargosPorKm', `Carro · Viajes desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                  ['tarifaMinima', 'Viajes moto · tarifa mínima (USD)'],
-                  ['carroTarifaMinima', 'Viajes carro · tarifa mínima (USD)'],
-                  ['enviosMotoTarifaMinima', 'Envíos moto · tarifa mínima (USD)'],
-                  ['enviosCarroTarifaMinima', 'Envíos carro · tarifa mínima (USD)'],
-                  ['comisionMotoPorcentaje', 'Comisión de Llévalo · Moto (%)'],
-                  ['comisionCarroPorcentaje', 'Comisión de Llévalo · Carro (%)']
-                ] as const).map(([field, label]) => (
-                  <label key={field} className="text-xs font-semibold">
-                    {label}
-                    <input
-                      type="number"
-                      min={field === 'comisionMotoPorcentaje' || field === 'comisionCarroPorcentaje' ? '0' : '0.01'}
-                      max={field === 'comisionMotoPorcentaje' || field === 'comisionCarroPorcentaje' ? '100' : '1000'}
-                      step="0.01"
-                      required
-                      value={field === 'comisionMotoPorcentaje'
-                        ? configuracionTarifasAdmin.comisionMotoPorcentaje ?? configuracionTarifasAdmin.comisionPorcentaje ?? 0
-                        : field === 'comisionCarroPorcentaje'
-                          ? configuracionTarifasAdmin.comisionCarroPorcentaje ?? configuracionTarifasAdmin.comisionPorcentaje ?? 0
-                          : configuracionTarifasAdmin[field] ?? configuracionTarifasAdmin.tarifaMinima}
-                      onChange={event => setConfiguracionTarifasAdmin(current => ({ ...current, [field]: Number(event.target.value) }))}
-                      className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`}
-                    />
-                  </label>
+                  {
+                    title: 'Envíos',
+                    description: 'Precio por kilómetro y tarifa mínima para cada vehículo.',
+                    fields: [
+                      ['enviosPorKm', 'Moto · precio por km (USD)'],
+                      ['enviosMotoTarifaMinima', 'Moto · mínimo (USD)'],
+                      ['carroEnviosPorKm', 'Carro · precio por km (USD)'],
+                      ['enviosCarroTarifaMinima', 'Carro · mínimo (USD)']
+                    ]
+                  },
+                  {
+                    title: 'Viajes',
+                    description: `Precio por kilómetro según vehículo y distancia; el tramo largo comienza en ${configuracionTarifasAdmin.viajesLargosDesdeKm} km.`,
+                    fields: [
+                      ['viajesDesde1KmPorKm', `Moto · menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                      ['viajesLargosPorKm', `Moto · desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                      ['carroViajesDesde1KmPorKm', `Carro · menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                      ['carroViajesLargosPorKm', `Carro · desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                      ['tarifaMinima', 'Moto · mínimo (USD)'],
+                      ['carroTarifaMinima', 'Carro · mínimo (USD)']
+                    ]
+                  },
+                  {
+                    title: 'Comisión de Llévalo',
+                    description: 'Porcentaje descontado de la ganancia del repartidor, sin cambiar el total del cliente.',
+                    fields: [
+                      ['comisionMotoPorcentaje', 'Moto (%)'],
+                      ['comisionCarroPorcentaje', 'Carro (%)']
+                    ]
+                  }
+                ] as const).map(({ title, description, fields }) => (
+                  <fieldset key={title} className={`rounded-2xl border p-4 sm:col-span-2 ${darkMode ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200 bg-slate-50/70'}`}>
+                    <legend className={`px-2 text-sm font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>{title}</legend>
+                    <p className="mb-3 text-[11px] text-slate-500">{description}</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {fields.map(([field, label]) => (
+                        <label key={field} className="text-xs font-semibold">
+                          {label}
+                          <input
+                            type="number"
+                            min={field === 'comisionMotoPorcentaje' || field === 'comisionCarroPorcentaje' ? '0' : '0.01'}
+                            max={field === 'comisionMotoPorcentaje' || field === 'comisionCarroPorcentaje' ? '100' : '1000'}
+                            step="0.01"
+                            required
+                            value={field === 'comisionMotoPorcentaje'
+                              ? configuracionTarifasAdmin.comisionMotoPorcentaje ?? configuracionTarifasAdmin.comisionPorcentaje ?? 0
+                              : field === 'comisionCarroPorcentaje'
+                                ? configuracionTarifasAdmin.comisionCarroPorcentaje ?? configuracionTarifasAdmin.comisionPorcentaje ?? 0
+                                : configuracionTarifasAdmin[field] ?? configuracionTarifasAdmin.tarifaMinima}
+                            onChange={event => setConfiguracionTarifasAdmin(current => ({ ...current, [field]: Number(event.target.value) }))}
+                            className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
                 ))}
                 <div className={`rounded-xl border p-3 text-[11px] sm:col-span-2 ${darkMode ? 'border-slate-800 bg-slate-950/60 text-slate-300' : 'border-slate-100 bg-slate-50 text-slate-600'}`}>
                   {tasasCambio && configuracionTarifas && (
