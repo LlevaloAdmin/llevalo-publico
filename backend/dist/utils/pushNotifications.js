@@ -151,7 +151,8 @@ const notifyDriversOfNewOrder = async (pedido) => {
     const result = await db_1.pool.query(`SELECT d.token, d.platform
      FROM notification_devices d
      JOIN usuarios u ON u.id = d.user_id
-     WHERE u.rol = 'repartidor' AND d.disponible = TRUE`);
+     WHERE u.rol = 'repartidor' AND d.disponible = TRUE
+       AND u.tipo_vehiculo = $1`, [pedido.tipo_vehiculo]);
     await sendToTargets(result.rows, {
         kind: 'driver_order',
         orderId: pedido.id,

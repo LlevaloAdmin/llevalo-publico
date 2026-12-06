@@ -165,6 +165,7 @@ const sendToTargets = async (targets: PushTarget[], event: PushEvent): Promise<v
 export const notifyDriversOfNewOrder = async (pedido: {
   id: number;
   tipo_servicio: string;
+  tipo_vehiculo: 'moto' | 'carro';
   publicado_en: string | Date | null;
 }): Promise<void> => {
   if (!pedido.publicado_en) return;
@@ -177,7 +178,9 @@ export const notifyDriversOfNewOrder = async (pedido: {
     `SELECT d.token, d.platform
      FROM notification_devices d
      JOIN usuarios u ON u.id = d.user_id
-     WHERE u.rol = 'repartidor' AND d.disponible = TRUE`,
+     WHERE u.rol = 'repartidor' AND d.disponible = TRUE
+       AND u.tipo_vehiculo = $1`,
+    [pedido.tipo_vehiculo]
   );
   await sendToTargets(result.rows, {
     kind: 'driver_order',

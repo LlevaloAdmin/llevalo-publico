@@ -44,6 +44,8 @@ const ensureProfileColumns = () => {
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS cedula VARCHAR(30);
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS foto TEXT;
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS vehiculo VARCHAR(100);
+      ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS tipo_vehiculo VARCHAR(10) NOT NULL DEFAULT 'moto'
+        CHECK (tipo_vehiculo IN ('moto', 'carro'));
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS placa VARCHAR(30);
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS vehiculo_foto TEXT;
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS calificacion NUMERIC(3,2) DEFAULT 5.0;
@@ -70,6 +72,8 @@ const ensureOnboardingTables = async () => {
         telefono VARCHAR(30) NOT NULL,
         cedula VARCHAR(30) NOT NULL,
         vehiculo VARCHAR(100) NOT NULL,
+        tipo_vehiculo VARCHAR(10) NOT NULL DEFAULT 'moto'
+          CHECK (tipo_vehiculo IN ('moto', 'carro')),
         placa VARCHAR(30) NOT NULL,
         estado VARCHAR(30) NOT NULL DEFAULT 'pendiente_correo'
           CHECK (estado IN ('pendiente_correo', 'pendiente_revision', 'aprobada', 'rechazada', 'cuenta_creada')),
@@ -80,10 +84,29 @@ const ensureOnboardingTables = async () => {
         revisado_en TIMESTAMPTZ,
         motivo_rechazo VARCHAR(500)
       );
+      ALTER TABLE postulaciones_repartidor
+        ADD COLUMN IF NOT EXISTS tipo_vehiculo VARCHAR(10) NOT NULL DEFAULT 'moto'
+        CHECK (tipo_vehiculo IN ('moto', 'carro'));
       CREATE INDEX IF NOT EXISTS postulaciones_repartidor_email_idx
         ON postulaciones_repartidor (lower(email));
       CREATE INDEX IF NOT EXISTS postulaciones_repartidor_estado_idx
         ON postulaciones_repartidor (estado, creado_en);
+      CREATE TABLE IF NOT EXISTS solicitudes_cambio_vehiculo (
+        id SERIAL PRIMARY KEY,
+        usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        tipo_vehiculo_actual VARCHAR(10) NOT NULL CHECK (tipo_vehiculo_actual IN ('moto', 'carro')),
+        tipo_vehiculo_solicitado VARCHAR(10) NOT NULL CHECK (tipo_vehiculo_solicitado IN ('moto', 'carro')),
+        vehiculo VARCHAR(100) NOT NULL,
+        placa VARCHAR(30) NOT NULL,
+        estado VARCHAR(20) NOT NULL DEFAULT 'pendiente'
+          CHECK (estado IN ('pendiente', 'aprobada', 'rechazada')),
+        creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        revisado_por INTEGER REFERENCES usuarios(id),
+        revisado_en TIMESTAMPTZ,
+        motivo_revision VARCHAR(500)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS solicitudes_cambio_vehiculo_pendiente_idx
+        ON solicitudes_cambio_vehiculo (usuario_id) WHERE estado = 'pendiente';
       CREATE TABLE IF NOT EXISTS auth_action_tokens (
         id BIGSERIAL PRIMARY KEY,
         purpose VARCHAR(30) NOT NULL
@@ -159,6 +182,7 @@ const usuarioPublico = (user) => ({
     cedula: user.cedula || '',
     foto: user.foto || '',
     vehiculo: user.vehiculo || '',
+    tipo_vehiculo: user.tipo_vehiculo || 'moto',
     placa: user.placa || '',
     vehiculo_foto: user.vehiculo_foto || '',
     calificacion: user.calificacion === null || user.calificacion === undefined
@@ -169,6 +193,7 @@ const usuarioPublico = (user) => ({
     telefono_verificado: user.telefono_verificado === true
 });
 const correoValido = (email) => typeof email === 'string' && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+const tipoVehiculoValido = (value) => value === 'moto' || value === 'carro';
 const telefonoNormalizadoSql = (column) => {
     const digits = `regexp_replace(COALESCE(${column}, ''), '[^0-9]', '', 'g')`;
     const internationalDigits = `CASE WHEN left(${digits}, 2) = '00' THEN substring(${digits} from 3) ELSE ${digits} END`;
@@ -297,10 +322,14 @@ router.post('/register', rateLimits_1.emisionCorreoRateLimit, async (req, res) =
 });
 router.post('/driver-applications', rateLimits_1.emisionCorreoRateLimit, async (req, res) => {
     const { nombre, email, telefono, cedula, vehiculo, placa } = req.body ?? {};
+    const tipoVehiculo = req.body?.tipo_vehiculo === 'carro' ? 'carro' : req.body?.tipo_vehiculo === 'moto' || req.body?.tipo_vehiculo === undefined
+        ? 'moto'
+        : null;
     if (typeof nombre !== 'string' || !nombre.trim() || nombre.trim().length > 120
         || !correoValido(email) || !(0, registrationIdentity_1.validarTelefonoRegistro)(telefono)
         || !(0, registrationIdentity_1.validarCedulaRegistro)(cedula)
         || typeof vehiculo !== 'string' || !vehiculo.trim() || vehiculo.trim().length > 100
+        || !tipoVehiculo
         || typeof placa !== 'string' || !/^[A-Z0-9]{3}-?[A-Z0-9]{3,4}$/i.test(placa.trim())) {
         return res.status(400).json({ error: 'Revisa tus datos, cédula, vehículo y placa.' });
     }
@@ -322,8 +351,8 @@ router.post('/driver-applications', rateLimits_1.emisionCorreoRateLimit, async (
                 error: mensajeDuplicado(duplicados.usuario ? 'usuario' : 'postulacion')
             });
         }
-        const inserted = await client.query(`INSERT INTO postulaciones_repartidor (nombre, email, telefono, cedula, vehiculo, placa)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, [nombre.trim(), emailNormalizado, telefono.trim(), cedulaNormalizada, vehiculo.trim(), placa.trim().toUpperCase()]);
+        const inserted = await client.query(`INSERT INTO postulaciones_repartidor (nombre, email, telefono, cedula, vehiculo, tipo_vehiculo, placa)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [nombre.trim(), emailNormalizado, telefono.trim(), cedulaNormalizada, vehiculo.trim(), tipoVehiculo, placa.trim().toUpperCase()]);
         applicationId = Number(inserted.rows[0].id);
         const codigoCorreo = (0, secureTokens_1.crearCodigoVerificacion)();
         await crearTokenAccion(client, 'verificar_correo', codigoCorreo, null, applicationId, {
@@ -593,10 +622,10 @@ router.post('/driver-applications/activate', rateLimits_1.registroRateLimit, asy
             });
         }
         const inserted = await client.query(`INSERT INTO usuarios
-       (nombre, email, telefono, password_hash, rol, cedula, vehiculo, placa, correo_verificado, telefono_verificado)
-       VALUES ($1, $2, $3, $4, 'repartidor', $5, $6, $7, TRUE, $8)
+       (nombre, email, telefono, password_hash, rol, cedula, vehiculo, tipo_vehiculo, placa, correo_verificado, telefono_verificado)
+       VALUES ($1, $2, $3, $4, 'repartidor', $5, $6, $7, $8, TRUE, $9)
        RETURNING id, nombre, email, telefono, rol, cedula, foto, vehiculo, placa, vehiculo_foto,
-                 calificacion, es_admin, correo_verificado, telefono_verificado`, [application.nombre, application.email, application.telefono, passwordHash, application.cedula, application.vehiculo, application.placa, application.telefono_verificado === true]);
+                 tipo_vehiculo, calificacion, es_admin, correo_verificado, telefono_verificado`, [application.nombre, application.email, application.telefono, passwordHash, application.cedula, application.vehiculo, application.tipo_vehiculo, application.placa, application.telefono_verificado === true]);
         createdUser = inserted.rows[0];
         await client.query(`UPDATE postulaciones_repartidor
        SET estado = 'cuenta_creada', revisado_en = COALESCE(revisado_en, CURRENT_TIMESTAMP)
@@ -639,7 +668,7 @@ router.post('/driver-applications/activate', rateLimits_1.registroRateLimit, asy
 router.get('/admin/driver-applications', auth_1.requireAuth, auth_1.requireAdmin, async (_req, res) => {
     try {
         await ensureOnboardingTables();
-        const result = await db_1.pool.query(`SELECT id, nombre, email, telefono, cedula, vehiculo, placa, estado,
+        const result = await db_1.pool.query(`SELECT id, nombre, email, telefono, cedula, vehiculo, tipo_vehiculo, placa, estado,
               correo_verificado, telefono_verificado, creado_en
        FROM postulaciones_repartidor
        WHERE estado IN ('pendiente_revision', 'aprobada')
@@ -843,7 +872,7 @@ router.put('/active-role', auth_1.requireAuth, auth_1.requireAdmin, rateLimits_1
     }
     try {
         await ensureProfileColumns();
-        const result = await db_1.pool.query('SELECT id, nombre, email, telefono, rol, cedula, foto, vehiculo, placa, vehiculo_foto, calificacion, es_admin, correo_verificado, telefono_verificado FROM usuarios WHERE id = $1 AND es_admin = TRUE', [authUser.id]);
+        const result = await db_1.pool.query('SELECT id, nombre, email, telefono, rol, cedula, foto, vehiculo, tipo_vehiculo, placa, vehiculo_foto, calificacion, es_admin, correo_verificado, telefono_verificado FROM usuarios WHERE id = $1 AND es_admin = TRUE', [authUser.id]);
         if (result.rows.length === 0)
             return res.status(403).json({ error: 'Esta acción requiere permisos de administrador.' });
         const user = result.rows[0];
@@ -928,6 +957,154 @@ router.get('/admin/monitor', auth_1.requireAuth, auth_1.requireAdmin, async (_re
         res.status(500).json({ error: 'No se pudo consultar el monitor administrativo.' });
     }
 });
+router.get('/profile/vehicle-change', auth_1.requireAuth, async (req, res) => {
+    const authUser = req.authUser;
+    if (!authUser || authUser.rol !== 'repartidor') {
+        return res.status(403).json({ error: 'Esta opción es solo para cuentas de repartidor.' });
+    }
+    try {
+        await ensureOnboardingTables();
+        const result = await db_1.pool.query(`SELECT u.tipo_vehiculo, u.vehiculo, u.placa, u.vehiculo_foto,
+              (SELECT json_build_object(
+                'id', s.id, 'tipo_vehiculo_actual', s.tipo_vehiculo_actual,
+                'tipo_vehiculo_solicitado', s.tipo_vehiculo_solicitado,
+                'vehiculo', s.vehiculo, 'placa', s.placa, 'estado', s.estado,
+                'creado_en', s.creado_en, 'motivo_revision', s.motivo_revision
+              )
+               FROM solicitudes_cambio_vehiculo s
+               WHERE s.usuario_id = u.id
+               ORDER BY s.creado_en DESC, s.id DESC
+               LIMIT 1) AS solicitud
+       FROM usuarios u WHERE u.id = $1 AND u.rol = 'repartidor'`, [authUser.id]);
+        if (!result.rows[0])
+            return res.status(404).json({ error: 'No se encontró la cuenta de repartidor.' });
+        return res.json({
+            tipo_vehiculo: result.rows[0].tipo_vehiculo,
+            vehiculo: result.rows[0].vehiculo,
+            placa: result.rows[0].placa,
+            vehiculo_foto: result.rows[0].vehiculo_foto,
+            solicitud: result.rows[0].solicitud
+        });
+    }
+    catch (error) {
+        console.error('Error cargando el estado de cambio de vehículo:', error);
+        return res.status(500).json({ error: 'No se pudo consultar la solicitud de cambio de vehículo.' });
+    }
+});
+router.post('/profile/vehicle-change', auth_1.requireAuth, rateLimits_1.adminActionRateLimit, async (req, res) => {
+    const authUser = req.authUser;
+    const { tipo_vehiculo, vehiculo, placa } = req.body ?? {};
+    if (!authUser || authUser.rol !== 'repartidor') {
+        return res.status(403).json({ error: 'Esta opción es solo para cuentas de repartidor.' });
+    }
+    if (!tipoVehiculoValido(tipo_vehiculo)
+        || typeof vehiculo !== 'string' || !vehiculo.trim() || vehiculo.trim().length > 100
+        || typeof placa !== 'string' || !/^[A-Z0-9]{3}-?[A-Z0-9]{3,4}$/i.test(placa.trim())) {
+        return res.status(400).json({ error: 'Indica el tipo, modelo y una placa válida para el vehículo solicitado.' });
+    }
+    const client = await db_1.pool.connect();
+    try {
+        await ensureOnboardingTables();
+        await client.query('BEGIN');
+        const user = await client.query(`SELECT tipo_vehiculo FROM usuarios
+       WHERE id = $1 AND rol = 'repartidor' FOR UPDATE`, [authUser.id]);
+        if (!user.rows[0]) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'No se encontró la cuenta de repartidor.' });
+        }
+        if (user.rows[0].tipo_vehiculo === tipo_vehiculo) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ error: 'Ese tipo de vehículo ya está activo en tu cuenta.' });
+        }
+        const inserted = await client.query(`INSERT INTO solicitudes_cambio_vehiculo
+       (usuario_id, tipo_vehiculo_actual, tipo_vehiculo_solicitado, vehiculo, placa)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, tipo_vehiculo_actual, tipo_vehiculo_solicitado, vehiculo, placa, estado, creado_en`, [authUser.id, user.rows[0].tipo_vehiculo, tipo_vehiculo, vehiculo.trim(), placa.trim().toUpperCase()]);
+        await client.query('COMMIT');
+        return res.status(201).json({ solicitud: inserted.rows[0] });
+    }
+    catch (error) {
+        try {
+            await client.query('ROLLBACK');
+        }
+        catch (rollbackError) {
+            console.error('Error revirtiendo la solicitud de cambio de vehículo:', rollbackError);
+        }
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+            return res.status(409).json({ error: 'Ya tienes un cambio de vehículo pendiente de revisión.' });
+        }
+        console.error('Error creando la solicitud de cambio de vehículo:', error);
+        return res.status(500).json({ error: 'No se pudo enviar la solicitud de cambio de vehículo.' });
+    }
+    finally {
+        client.release();
+    }
+});
+router.get('/admin/vehicle-change-requests', auth_1.requireAuth, auth_1.requireAdmin, async (_req, res) => {
+    try {
+        await ensureOnboardingTables();
+        const result = await db_1.pool.query(`SELECT s.id, s.usuario_id, s.tipo_vehiculo_actual, s.tipo_vehiculo_solicitado,
+              s.vehiculo, s.placa, s.creado_en, u.nombre, u.email, u.telefono
+       FROM solicitudes_cambio_vehiculo s
+       JOIN usuarios u ON u.id = s.usuario_id
+       WHERE s.estado = 'pendiente'
+       ORDER BY s.creado_en ASC`);
+        return res.json({ solicitudes: result.rows });
+    }
+    catch (error) {
+        console.error('Error cargando solicitudes de cambio de vehículo:', error);
+        return res.status(500).json({ error: 'No se pudieron cargar las solicitudes de cambio de vehículo.' });
+    }
+});
+router.post('/admin/vehicle-change-requests/:id/review', auth_1.requireAuth, auth_1.requireAdmin, rateLimits_1.adminActionRateLimit, async (req, res) => {
+    const adminId = req.authUser?.id;
+    const requestId = Number(req.params.id);
+    const action = req.body?.action;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!adminId || !Number.isSafeInteger(requestId) || requestId <= 0
+        || !['approve', 'reject'].includes(action) || reason.length > 500) {
+        return res.status(400).json({ error: 'La revisión indicada no es válida.' });
+    }
+    const client = await db_1.pool.connect();
+    try {
+        await ensureOnboardingTables();
+        await (0, activity_1.asegurarTablasActividad)();
+        await client.query('BEGIN');
+        const request = await client.query(`SELECT * FROM solicitudes_cambio_vehiculo WHERE id = $1 AND estado = 'pendiente' FOR UPDATE`, [requestId]);
+        if (!request.rows[0]) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ error: 'La solicitud ya fue revisada o no existe.' });
+        }
+        const change = request.rows[0];
+        if (action === 'approve') {
+            const updatedUser = await client.query(`UPDATE usuarios SET tipo_vehiculo = $2, vehiculo = $3, placa = $4, vehiculo_foto = ''
+         WHERE id = $1 AND rol = 'repartidor' RETURNING id`, [change.usuario_id, change.tipo_vehiculo_solicitado, change.vehiculo, change.placa]);
+            if (!updatedUser.rows[0]) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ error: 'La cuenta de repartidor ya no está disponible.' });
+            }
+        }
+        await client.query(`UPDATE solicitudes_cambio_vehiculo
+       SET estado = $2, revisado_por = $3, revisado_en = CURRENT_TIMESTAMP, motivo_revision = $4
+       WHERE id = $1`, [requestId, action === 'approve' ? 'aprobada' : 'rechazada', adminId, reason || null]);
+        await (0, activity_1.registrarActividad)(client, adminId, 'admin', action === 'approve' ? 'cambio_vehiculo_aprobado' : 'cambio_vehiculo_rechazado', `${action === 'approve' ? 'Aprobó' : 'Rechazó'} el cambio a ${change.tipo_vehiculo_solicitado} solicitado por el repartidor ${change.usuario_id}.`);
+        await client.query('COMMIT');
+        return res.json({ mensaje: action === 'approve' ? 'Cambio de vehículo aprobado.' : 'Solicitud de cambio rechazada.' });
+    }
+    catch (error) {
+        try {
+            await client.query('ROLLBACK');
+        }
+        catch (rollbackError) {
+            console.error('Error revirtiendo la revisión de cambio de vehículo:', rollbackError);
+        }
+        console.error('Error revisando solicitud de cambio de vehículo:', error);
+        return res.status(500).json({ error: 'No se pudo revisar la solicitud de cambio de vehículo.' });
+    }
+    finally {
+        client.release();
+    }
+});
 router.put('/profile', auth_1.requireAuth, async (req, res) => {
     const authUser = req.authUser;
     if (!authUser)
@@ -945,10 +1122,10 @@ router.put('/profile', auth_1.requireAuth, async (req, res) => {
             ? await db_1.pool.query(`UPDATE usuarios
          SET foto = $1, vehiculo = $2, placa = $3, vehiculo_foto = $4
          WHERE id = $5 AND (rol = 'repartidor' OR es_admin = TRUE)
-         RETURNING id, nombre, email, telefono, rol, cedula, foto, vehiculo, placa, vehiculo_foto, calificacion, es_admin, correo_verificado, telefono_verificado`, [foto, vehiculo.trim(), placa.trim(), vehiculo_foto, authUser.id])
+         RETURNING id, nombre, email, telefono, rol, cedula, foto, vehiculo, tipo_vehiculo, placa, vehiculo_foto, calificacion, es_admin, correo_verificado, telefono_verificado`, [foto, vehiculo.trim(), placa.trim(), vehiculo_foto, authUser.id])
             : await db_1.pool.query(`UPDATE usuarios SET foto = $1
          WHERE id = $2 AND (rol = 'cliente' OR es_admin = TRUE)
-        RETURNING id, nombre, email, telefono, rol, cedula, foto, vehiculo, placa, vehiculo_foto, calificacion, es_admin, correo_verificado, telefono_verificado`, [foto, authUser.id]);
+        RETURNING id, nombre, email, telefono, rol, cedula, foto, vehiculo, tipo_vehiculo, placa, vehiculo_foto, calificacion, es_admin, correo_verificado, telefono_verificado`, [foto, authUser.id]);
         if (result.rows.length === 0)
             return res.status(404).json({ error: 'No se encontró el perfil de la cuenta.' });
         res.json({ usuario: { ...usuarioPublico(result.rows[0]), rol: authUser.rol } });

@@ -26,6 +26,13 @@ test('charges the minimum for sub-kilometer trips and keeps the minimum floor', 
   assert.equal(calcularTarifa('envios', 6), 3);
 });
 
+test('uses the single configured car rate for deliveries and trips', () => {
+  assert.equal(tarifaPorKilometro('envios', 3, undefined, 'carro'), 0.75);
+  assert.equal(calcularTarifa('envios', 4, undefined, 'carro'), 3);
+  assert.equal(calcularTarifa('viajes', 2, undefined, 'carro'), 1.5);
+  assert.equal(calcularTarifa('viajes', 0.5, undefined, 'carro'), 1.5);
+});
+
 test('applies saved trip and delivery tariff values', () => {
   const tarifas = {
     enviosPorKm: 0.75,
@@ -33,12 +40,15 @@ test('applies saved trip and delivery tariff values', () => {
     viajesLargosPorKm: 0.5,
     viajesLargosDesdeKm: 25,
     tarifaMinima: 2,
+    carroPorKm: 0.9,
     comisionPorcentaje: 0
   };
   assert.equal(tarifaPorKilometro('envios', 3, tarifas), 0.75);
   assert.equal(tarifaPorKilometro('viajes', 0.5, tarifas), 0.3);
   assert.equal(tarifaPorKilometro('viajes', 1, tarifas), 0.3);
   assert.equal(tarifaPorKilometro('viajes', 25, tarifas), 0.5);
+  assert.equal(tarifaPorKilometro('envios', 3, tarifas, 'carro'), 0.9);
+  assert.equal(calcularTarifa('envios', 4, tarifas, 'carro'), 3.6);
   assert.equal(calcularTarifa('envios', 4, tarifas), 3);
   assert.equal(calcularTarifa('viajes', 2, tarifas), 2);
   assert.equal(calcularTarifa('viajes', 10, tarifas), 3);
@@ -59,6 +69,7 @@ test('validates tariff values and formats stable order codes', () => {
     viajesDesde1KmPorKm: 0.28,
     viajesLargosPorKm: 0.38,
     tarifaMinima: 1.5,
+    carroPorKm: 0.75,
     comisionPorcentaje: 0
   }), true);
   assert.equal(esConfiguracionTarifasValida({
@@ -79,6 +90,7 @@ test('validates tariff values and formats stable order codes', () => {
     viajesDesde1KmPorKm: 0.28,
     viajesLargosPorKm: 0.38,
     tarifaMinima: 1.5,
+    carroPorKm: 0.75,
     comisionPorcentaje: 100.01
   }), false);
   assert.equal(codigoPedido(39), 'LLV-000039');

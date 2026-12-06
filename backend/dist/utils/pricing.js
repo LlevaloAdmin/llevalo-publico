@@ -8,6 +8,7 @@ exports.TARIFAS_POR_DEFECTO = {
     viajesLargosPorKm: 0.38,
     viajesLargosDesdeKm: exports.VIAJES_LARGOS_DESDE_KM,
     tarifaMinima: 1.5,
+    carroPorKm: 0.75,
     comisionPorcentaje: 0
 };
 const esConfiguracionTarifasValida = (value) => {
@@ -18,7 +19,8 @@ const esConfiguracionTarifasValida = (value) => {
         tarifas.enviosPorKm,
         tarifas.viajesDesde1KmPorKm,
         tarifas.viajesLargosPorKm,
-        tarifas.tarifaMinima
+        tarifas.tarifaMinima,
+        tarifas.carroPorKm
     ];
     return montos.every(monto => typeof monto === 'number' && Number.isFinite(monto) && monto > 0 && monto <= 1000)
         && typeof tarifas.comisionPorcentaje === 'number'
@@ -29,7 +31,9 @@ const esConfiguracionTarifasValida = (value) => {
 exports.esConfiguracionTarifasValida = esConfiguracionTarifasValida;
 const calcularGananciaRepartidor = (tarifa, comisionPorcentaje) => Number((tarifa * (1 - comisionPorcentaje / 100)).toFixed(2));
 exports.calcularGananciaRepartidor = calcularGananciaRepartidor;
-const tarifaPorKilometro = (tipoServicio, distanciaKm, tarifas = exports.TARIFAS_POR_DEFECTO) => {
+const tarifaPorKilometro = (tipoServicio, distanciaKm, tarifas = exports.TARIFAS_POR_DEFECTO, tipoVehiculo = 'moto') => {
+    if (tipoVehiculo === 'carro')
+        return tarifas.carroPorKm;
     if (tipoServicio !== 'viajes')
         return tarifas.enviosPorKm;
     return distanciaKm >= tarifas.viajesLargosDesdeKm
@@ -37,10 +41,10 @@ const tarifaPorKilometro = (tipoServicio, distanciaKm, tarifas = exports.TARIFAS
         : tarifas.viajesDesde1KmPorKm;
 };
 exports.tarifaPorKilometro = tarifaPorKilometro;
-const calcularTarifa = (tipoServicio, distanciaKm, tarifas = exports.TARIFAS_POR_DEFECTO) => {
+const calcularTarifa = (tipoServicio, distanciaKm, tarifas = exports.TARIFAS_POR_DEFECTO, tipoVehiculo = 'moto') => {
     if (tipoServicio === 'viajes' && distanciaKm < 1) {
         return Number(tarifas.tarifaMinima.toFixed(2));
     }
-    return Number(Math.max(tarifas.tarifaMinima, distanciaKm * (0, exports.tarifaPorKilometro)(tipoServicio, distanciaKm, tarifas)).toFixed(2));
+    return Number(Math.max(tarifas.tarifaMinima, distanciaKm * (0, exports.tarifaPorKilometro)(tipoServicio, distanciaKm, tarifas, tipoVehiculo)).toFixed(2));
 };
 exports.calcularTarifa = calcularTarifa;

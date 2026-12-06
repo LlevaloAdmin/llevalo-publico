@@ -47,6 +47,7 @@ interface PedidoReal {
   repartidor_vehiculo_foto?: string;
   repartidor_calificacion?: number;
   tipo_servicio: string;
+  tipo_vehiculo?: 'moto' | 'carro';
   descripcion: string;
   origen_texto: string;
   origen_lat: number;
@@ -71,9 +72,34 @@ interface PedidoReal {
   created_at?: string;
 }
 
+interface SolicitudCambioVehiculoAdmin {
+  id: number;
+  usuario_id: number;
+  nombre: string;
+  email: string;
+  telefono: string;
+  tipo_vehiculo_actual: 'moto' | 'carro';
+  tipo_vehiculo_solicitado: 'moto' | 'carro';
+  vehiculo: string;
+  placa: string;
+  creado_en: string;
+}
+
+interface SolicitudCambioVehiculo {
+  id: number;
+  tipo_vehiculo_actual: 'moto' | 'carro';
+  tipo_vehiculo_solicitado: 'moto' | 'carro';
+  vehiculo: string;
+  placa: string;
+  estado: 'pendiente' | 'aprobada' | 'rechazada';
+  creado_en: string;
+  motivo_revision: string | null;
+}
+
 interface PedidoHistorialRepartidor {
   id: number;
   tipo_servicio: string;
+  tipo_vehiculo: 'moto' | 'carro';
   origen_texto: string;
   destino_texto: string;
   distancia_km: number;
@@ -90,6 +116,8 @@ const etiquetaTipoServicio = (tipo: string) => {
   if (tipo === 'mercado') return 'Envíos · mercado';
   return 'Envíos';
 };
+
+const etiquetaTipoVehiculo = (tipo?: 'moto' | 'carro') => tipo === 'carro' ? 'Carro' : 'Moto';
 
 const etiquetaMetodoPago = (metodo?: string) => {
   if (metodo === 'pago_movil') return 'Pago Móvil';
@@ -123,6 +151,7 @@ interface Postulacion {
   repartidor_id: number;
   repartidor_nombre: string;
   vehiculo: string;
+  tipo_vehiculo: 'moto' | 'carro';
   placa?: string;
   vehiculo_foto?: string;
   calificacion: number;
@@ -319,6 +348,7 @@ interface UsuarioSesion {
   cedula?: string;
   foto?: string;
   vehiculo?: string;
+  tipo_vehiculo?: 'moto' | 'carro';
   placa?: string;
   vehiculo_foto?: string;
   calificacion?: number;
@@ -334,6 +364,7 @@ interface PostulacionRepartidorAdmin {
   email: string;
   telefono: string;
   cedula: string;
+  tipo_vehiculo: 'moto' | 'carro';
   vehiculo: string;
   placa: string;
   estado: 'pendiente_revision' | 'aprobada';
@@ -441,6 +472,7 @@ interface ConfiguracionTarifas {
   viajesLargosPorKm: number;
   viajesLargosDesdeKm: number;
   tarifaMinima: number;
+  carroPorKm: number;
   comisionPorcentaje?: number;
 }
 
@@ -582,6 +614,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>(accionCorreoInicial ? 'auth' : 'home');
   const historialNavegacionRef = useRef<Tab[]>([]);
   const [serviceType, setServiceType] = useState<TipoServicio>('envios');
+  const [tipoVehiculoSolicitud, setTipoVehiculoSolicitud] = useState<'moto' | 'carro'>('moto');
   const [pasoSolicitud, setPasoSolicitud] = useState<'tipo' | 'ruta' | 'pago' | null>(null);
   
   const [preferenciaTema, setPreferenciaTema] = useState<PreferenciaTema>(() => {
@@ -690,11 +723,56 @@ export default function App() {
   const inputFotoPerfilRef = useRef<HTMLInputElement>(null);
   const fotoVehiculoLocal = usuario?.vehiculo_foto || '';
   const [tipoVehiculo, setTipoVehiculo] = useState(() => usuario?.vehiculo || 'Moto Suzuki GN 125');
+  const [tipoVehiculoRegistro, setTipoVehiculoRegistro] = useState<'moto' | 'carro'>('moto');
+  const [tipoVehiculoSolicitado, setTipoVehiculoSolicitado] = useState<'moto' | 'carro'>(() => usuario?.tipo_vehiculo || 'moto');
+  const [solicitudCambioVehiculo, setSolicitudCambioVehiculo] = useState<SolicitudCambioVehiculo | null>(null);
   const [placaVehiculo, setPlacaVehiculo] = useState(() => usuario?.placa || '');
+  const [enviandoCambioVehiculo, setEnviandoCambioVehiculo] = useState(false);
   const [password, setPassword] = useState('');
   const [mostrarPassword, setMostrarPassword] = useState(false);
 
   const [errorPlaca, setErrorPlaca] = useState('');
+
+  useEffect(() => {
+    if (!usuario || usuario.rol !== 'repartidor') {
+      setSolicitudCambioVehiculo(null);
+      return;
+    }
+    if (activeTab !== 'perfil') return;
+    let vigente = true;
+    void authenticatedFetch(`${API_URL}/api/auth/profile/vehicle-change`)
+      .then(async response => {
+        if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo consultar la solicitud de vehículo'));
+        const data: {
+          tipo_vehiculo: 'moto' | 'carro';
+          vehiculo: string | null;
+          placa: string | null;
+          vehiculo_foto: string | null;
+          solicitud: SolicitudCambioVehiculo | null;
+        } = await response.json();
+        if (!vigente) return;
+        setErrorPerfil('');
+        setSolicitudCambioVehiculo(data.solicitud);
+        const actualizado = {
+          ...usuario,
+          tipo_vehiculo: data.tipo_vehiculo,
+          vehiculo: data.vehiculo || '',
+          placa: data.placa || '',
+          vehiculo_foto: data.vehiculo_foto || ''
+        };
+        setUsuario(actualizado);
+        localStorage.setItem('llevalo_usuario', JSON.stringify(actualizado));
+        setTipoVehiculo(data.vehiculo || '');
+        setPlacaVehiculo(data.placa || '');
+        setTipoVehiculoSolicitado(data.solicitud?.estado === 'pendiente'
+          ? data.solicitud.tipo_vehiculo_solicitado
+          : data.tipo_vehiculo);
+      })
+      .catch(error => {
+        if (vigente) setErrorPerfil(error instanceof Error ? error.message : 'No se pudo consultar la solicitud de vehículo.');
+      });
+    return () => { vigente = false; };
+  }, [usuario?.id, usuario?.rol, activeTab]);
 
   // Validadores de contraseña en tiempo real
   const tieneMinLength = password.length >= 8;
@@ -779,10 +857,13 @@ export default function App() {
     viajesLargosPorKm: 0.38,
     viajesLargosDesdeKm: 25,
     tarifaMinima: 1.5,
+    carroPorKm: 0.75,
     comisionPorcentaje: 0
   });
 
-  const costoPorKm = serviceType === 'viajes'
+  const costoPorKm = tipoVehiculoSolicitud === 'carro'
+    ? configuracionTarifas?.carroPorKm ?? 0.75
+    : serviceType === 'viajes'
     ? (distanciaKm >= (configuracionTarifas?.viajesLargosDesdeKm ?? 25)
       ? configuracionTarifas?.viajesLargosPorKm ?? 0.38
       : configuracionTarifas?.viajesDesde1KmPorKm ?? 0.28)
@@ -853,6 +934,7 @@ export default function App() {
   const [errorPago, setErrorPago] = useState('');
   const [pagosPendientesAdmin, setPagosPendientesAdmin] = useState<PedidoReal[]>([]);
   const [postulacionesAdmin, setPostulacionesAdmin] = useState<PostulacionRepartidorAdmin[]>([]);
+  const [solicitudesCambioVehiculoAdmin, setSolicitudesCambioVehiculoAdmin] = useState<SolicitudCambioVehiculoAdmin[]>([]);
   const [historialPagosAdmin, setHistorialPagosAdmin] = useState<HistorialPagoAdmin[]>([]);
   const [archivosChatAdmin, setArchivosChatAdmin] = useState<ArchivoChatAdmin[]>([]);
   const [metricasAdmin, setMetricasAdmin] = useState<MetricasAdmin | null>(null);
@@ -1744,13 +1826,14 @@ export default function App() {
     setCargandoAdmin(true);
     setErrorAdmin('');
     try {
-      const [pagosResponse, configResponse, historialResponse, tarifasResponse, postulacionesResponse, archivosChatResponse] = await Promise.all([
+      const [pagosResponse, configResponse, historialResponse, tarifasResponse, postulacionesResponse, archivosChatResponse, cambiosVehiculoResponse] = await Promise.all([
         authenticatedFetch(`${API_URL}/api/pagos/admin/pendientes`),
         authenticatedFetch(`${API_URL}/api/pagos/config`),
         authenticatedFetch(`${API_URL}/api/pagos/admin/historial`),
         authenticatedFetch(`${API_URL}/api/pagos/tarifas`),
         authenticatedFetch(`${API_URL}/api/auth/admin/driver-applications`),
-        authenticatedFetch(`${API_URL}/api/pedidos/admin/chat-archives`)
+        authenticatedFetch(`${API_URL}/api/pedidos/admin/chat-archives`),
+        authenticatedFetch(`${API_URL}/api/auth/admin/vehicle-change-requests`)
       ]);
       if (!pagosResponse.ok) throw new Error(await mensajeErrorApi(pagosResponse, 'No se pudieron cargar los pagos pendientes'));
       if (!configResponse.ok) throw new Error(await mensajeErrorApi(configResponse, 'No se pudo cargar la configuración de pago'));
@@ -1758,16 +1841,19 @@ export default function App() {
       if (!tarifasResponse.ok) throw new Error(await mensajeErrorApi(tarifasResponse, 'No se pudieron cargar las tarifas'));
       if (!postulacionesResponse.ok) throw new Error(await mensajeErrorApi(postulacionesResponse, 'No se pudieron cargar las postulaciones'));
       if (!archivosChatResponse.ok) throw new Error(await mensajeErrorApi(archivosChatResponse, 'No se pudieron cargar los archivos de chat'));
+      if (!cambiosVehiculoResponse.ok) throw new Error(await mensajeErrorApi(cambiosVehiculoResponse, 'No se pudieron cargar los cambios de vehículo'));
       const pagosData = await pagosResponse.json();
       const configData: ConfiguracionPago = await configResponse.json();
       const historialData = await historialResponse.json();
       const tarifasData: { tarifas: ConfiguracionTarifas; tasas: TasasCambio | null; errorTasas?: string } = await tarifasResponse.json();
       const postulacionesData: PostulacionRepartidorAdmin[] = await postulacionesResponse.json();
       const archivosChatData: { archivos: ArchivoChatAdmin[] } = await archivosChatResponse.json();
+      const cambiosVehiculoData: { solicitudes: SolicitudCambioVehiculoAdmin[] } = await cambiosVehiculoResponse.json();
       setPagosPendientesAdmin(Array.isArray(pagosData.pagos) ? pagosData.pagos : []);
       setPostulacionesAdmin(Array.isArray(postulacionesData) ? postulacionesData : []);
       setHistorialPagosAdmin(Array.isArray(historialData.historial) ? historialData.historial : []);
       setArchivosChatAdmin(Array.isArray(archivosChatData.archivos) ? archivosChatData.archivos : []);
+      setSolicitudesCambioVehiculoAdmin(Array.isArray(cambiosVehiculoData.solicitudes) ? cambiosVehiculoData.solicitudes : []);
       setConfiguracionPago(configData);
       setConfigPagoAdmin(configData.pagoMovil);
       setConfigBinanceAdmin(configData.binance);
@@ -1841,6 +1927,26 @@ export default function App() {
     } catch (error) {
       await cargarPanelAdmin();
       setErrorAdmin(error instanceof Error ? error.message : 'No se pudo rechazar la postulación.');
+    }
+  };
+
+  const revisarCambioVehiculo = async (solicitud: SolicitudCambioVehiculoAdmin, action: 'approve' | 'reject') => {
+    const reason = action === 'reject' ? window.prompt('Motivo opcional del rechazo:') : '';
+    if (reason === null) return;
+    setErrorAdmin('');
+    setMensajeAdmin('');
+    try {
+      const response = await authenticatedFetch(`${API_URL}/api/auth/admin/vehicle-change-requests/${solicitud.id}/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, reason })
+      });
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo revisar el cambio de vehículo'));
+      const data = await response.json();
+      setMensajeAdmin(data.mensaje || 'Solicitud revisada.');
+      await cargarPanelAdmin();
+    } catch (error) {
+      setErrorAdmin(error instanceof Error ? error.message : 'No se pudo revisar el cambio de vehículo.');
     }
   };
 
@@ -2088,6 +2194,7 @@ export default function App() {
           cliente_nombre: usuario.nombre,
           cliente_foto: fotoLocal || usuario.foto || '',
           tipo_servicio: serviceType,
+          tipo_vehiculo: tipoVehiculoSolicitud,
           descripcion: serviceType === 'viajes' ? 'Servicio de viaje' : 'Servicio de envíos',
           origen_texto: origenInput.trim().slice(0, 300),
           origen_lat: coordsOrigen.lat, origen_lon: coordsOrigen.lng,
@@ -2903,6 +3010,7 @@ export default function App() {
             telefono,
             cedula: `${tipoCedula}-${cedulaNumero.trim()}`,
             vehiculo: tipoVehiculo,
+            tipo_vehiculo: tipoVehiculoRegistro,
             placa: placaVehiculo.trim().toUpperCase()
           }
         : { nombre, email, telefono, cedula: `${tipoCedula}-${cedulaNumero.trim()}`, password, rol: 'cliente' };
@@ -3011,6 +3119,34 @@ export default function App() {
       setErrorPerfil(error instanceof Error ? error.message : 'No se pudo guardar el perfil.');
     } finally {
       setGuardandoPerfil(false);
+    }
+  };
+
+  const solicitarCambioVehiculo = async () => {
+    if (!usuario || usuario.rol !== 'repartidor') return;
+    if (!placaVehiculo.trim() || errorPlaca) {
+      setErrorPerfil('Ingresa una placa válida antes de solicitar el cambio.');
+      return;
+    }
+    setEnviandoCambioVehiculo(true);
+    setErrorPerfil('');
+    try {
+      const response = await authenticatedFetch(`${API_URL}/api/auth/profile/vehicle-change`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tipo_vehiculo: tipoVehiculoSolicitado,
+          vehiculo: tipoVehiculo,
+          placa: placaVehiculo
+        })
+      });
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo enviar la solicitud'));
+      const data: { solicitud: SolicitudCambioVehiculo } = await response.json();
+      setSolicitudCambioVehiculo(data.solicitud);
+    } catch (error) {
+      setErrorPerfil(error instanceof Error ? error.message : 'No se pudo enviar la solicitud de cambio.');
+    } finally {
+      setEnviandoCambioVehiculo(false);
     }
   };
 
@@ -3769,6 +3905,30 @@ export default function App() {
                     <ArrowRight size={18} />
                   </button>
                 </div>
+                <div className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950/70' : 'border-slate-200 bg-white'}`}>
+                  <p className={`text-xs font-black ${darkMode ? 'text-slate-200' : 'text-slate-700'}`}>¿Qué vehículo prefieres?</p>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    {([
+                      ['moto', 'Moto', Bike],
+                      ['carro', 'Carro', CarFront]
+                    ] as const).map(([type, label, Icon]) => (
+                      <button
+                        key={type}
+                        type="button"
+                        aria-pressed={tipoVehiculoSolicitud === type}
+                        onClick={() => setTipoVehiculoSolicitud(type)}
+                        className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition ${tipoVehiculoSolicitud === type ? 'border-[#FF5722] bg-orange-50 text-[#FF5722] dark:bg-orange-950/30 dark:text-orange-300' : darkMode ? 'border-slate-700 text-slate-300' : 'border-slate-200 text-slate-600'}`}
+                      >
+                        <Icon size={16} /> {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[10px] text-slate-500">
+                    {tipoVehiculoSolicitud === 'carro'
+                      ? `Tarifa de carro: $${(configuracionTarifas?.carroPorKm ?? 0.75).toFixed(2)}/km`
+                      : 'Tarifas de moto según el tipo de servicio'}
+                  </p>
+                </div>
               </div>
 
               <div className="landing-photo relative">
@@ -4020,7 +4180,7 @@ export default function App() {
                                 {pedido.tipo_servicio === 'viajes' ? <CarFront size={19} /> : <Package size={19} />}
                               </span>
                               <div className="min-w-0">
-                                <h3 className="text-sm font-black">{etiquetaTipoServicio(pedido.tipo_servicio)} · {codigoPedido(pedido.id)}</h3>
+                                <h3 className="text-sm font-black">{etiquetaTipoServicio(pedido.tipo_servicio)} · {etiquetaTipoVehiculo(pedido.tipo_vehiculo)} · {codigoPedido(pedido.id)}</h3>
                                 <details className="mt-1 text-xs text-slate-500">
                                   <summary className="cursor-pointer font-semibold">Mostrar ruta y fecha</summary>
                                   <p className="mt-2 break-words">{pedido.origen_texto} <ArrowRight size={12} className="mx-1 inline" /> {pedido.destino_texto}</p>
@@ -4077,7 +4237,7 @@ export default function App() {
                               {pedido.tipo_servicio === 'viajes' ? <CarFront size={19} /> : <Package size={19} />}
                             </span>
                             <div className="min-w-0">
-                              <h3 className="text-sm font-black">{etiquetaTipoServicio(pedido.tipo_servicio)} · {codigoPedido(pedido.id)}</h3>
+                              <h3 className="text-sm font-black">{etiquetaTipoServicio(pedido.tipo_servicio)} · {etiquetaTipoVehiculo(pedido.tipo_vehiculo)} · {codigoPedido(pedido.id)}</h3>
                               <details className="mt-1 text-xs text-slate-500">
                                 <summary className="cursor-pointer font-semibold">Mostrar ruta y fecha</summary>
                                 <p className="mt-2 break-words">{pedido.origen_texto} <ArrowRight size={12} className="mx-1 inline" /> {pedido.destino_texto}</p>
@@ -4323,9 +4483,31 @@ export default function App() {
                     </div>
                     {authRoleSelection === 'repartidor' && (
                       <>
+                        <div>
+                          <span className={`text-xs font-bold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>Tipo de vehículo</span>
+                          <div className="mt-1 grid grid-cols-2 gap-2">
+                            {([
+                              ['moto', 'Moto', Bike],
+                              ['carro', 'Carro', CarFront]
+                            ] as const).map(([type, label, Icon]) => (
+                              <button
+                                key={type}
+                                type="button"
+                                aria-pressed={tipoVehiculoRegistro === type}
+                                onClick={() => {
+                                  setTipoVehiculoRegistro(type);
+                                  setTipoVehiculo(type === 'carro' ? 'Automóvil' : 'Motocicleta');
+                                }}
+                                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition ${tipoVehiculoRegistro === type ? 'border-[#FF5722] bg-orange-50 text-[#FF5722] dark:bg-orange-950/30 dark:text-orange-300' : darkMode ? 'border-slate-700 text-slate-300' : 'border-slate-200 text-slate-600'}`}
+                              >
+                                <Icon size={16} /> {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                         <label className="block text-xs font-bold">
-                          Tipo/modelo de vehículo
-                          <input type="text" required maxLength={100} value={tipoVehiculo} onChange={event => setTipoVehiculo(event.target.value)} className={`mt-1 w-full rounded-xl border px-4 py-2 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`} />
+                          Marca y modelo
+                          <input type="text" required maxLength={100} value={tipoVehiculo} onChange={event => setTipoVehiculo(event.target.value)} placeholder={tipoVehiculoRegistro === 'carro' ? 'Toyota Corolla' : 'Yamaha FZ'} className={`mt-1 w-full rounded-xl border px-4 py-2 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`} />
                         </label>
                         <label className="block text-xs font-bold">
                           Placa del vehículo
@@ -5142,7 +5324,7 @@ export default function App() {
                         return (
                           <div key={p.id} className={`driver-job-card border p-4 rounded-3xl shadow-sm space-y-3 transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800 text-white hover:border-orange-900' : 'bg-white border-orange-100 hover:border-orange-200'}`}>
                             <div className="flex justify-between items-center">
-                              <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-orange-100 text-[#FF5722]">{etiquetaTipoServicio(p.tipo_servicio)} · {p.distancia_km} km</span>
+                              <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-orange-100 text-[#FF5722]">{etiquetaTipoServicio(p.tipo_servicio)} · {etiquetaTipoVehiculo(p.tipo_vehiculo)} · {p.distancia_km} km</span>
                               <span className="text-sm font-black text-[#FF5722]">{mostrarMontoPedido(p.tarifa)}</span>
                             </div>
 
@@ -5389,7 +5571,7 @@ export default function App() {
                     {usuario.rol === 'repartidor' && (
                       <div>
                         <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Vehículo registrado</p>
-                        <p className="mt-1 text-sm font-semibold">{usuario.vehiculo || 'Añade los datos de tu vehículo'}</p>
+                        <p className="mt-1 text-sm font-semibold">{usuario.tipo_vehiculo === 'carro' ? 'Carro' : 'Moto'} · {usuario.vehiculo || 'Añade los datos de tu vehículo'}</p>
                         {usuario.placa && <p className="mt-0.5 text-xs text-slate-500">Placa: {usuario.placa}</p>}
                       </div>
                     )}
@@ -5452,18 +5634,52 @@ export default function App() {
                     <h3 className={`text-base font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Datos del vehículo</h3>
                     <div className={`space-y-3 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-100 bg-slate-50'}`}>
                       <div>
-                        <label className="text-xs font-bold">Vehículo</label>
-                        <input type="text" required maxLength={100} value={tipoVehiculo} onChange={e => setTipoVehiculo(e.target.value)} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
+                        <span className="text-xs font-bold">Tipo de vehículo</span>
+                        <div className="mt-1 grid grid-cols-2 gap-2">
+                          {([
+                            ['moto', 'Moto', Bike],
+                            ['carro', 'Carro', CarFront]
+                          ] as const).map(([type, label, Icon]) => (
+                            <button
+                              key={type}
+                              type="button"
+                              aria-pressed={tipoVehiculoSolicitado === type}
+                              disabled={solicitudCambioVehiculo?.estado === 'pendiente'}
+                              onClick={() => setTipoVehiculoSolicitado(type)}
+                              className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${tipoVehiculoSolicitado === type ? 'border-[#FF5722] bg-orange-50 text-[#FF5722] dark:bg-orange-950/30 dark:text-orange-300' : darkMode ? 'border-slate-700 text-slate-300' : 'border-slate-200 text-slate-600'}`}
+                            >
+                              <Icon size={16} /> {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-xs font-bold">Marca y modelo</label>
+                        <input type="text" required maxLength={100} disabled={solicitudCambioVehiculo?.estado === 'pendiente'} value={tipoVehiculo} onChange={e => setTipoVehiculo(e.target.value)} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
                       </div>
                       <div>
                         <label className="text-xs font-bold">Placa</label>
-                        <input type="text" value={placaVehiculo} onChange={e => validarPlacaFormato(e.target.value)} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm uppercase ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
+                        <input type="text" disabled={solicitudCambioVehiculo?.estado === 'pendiente'} value={placaVehiculo} onChange={e => validarPlacaFormato(e.target.value)} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm uppercase ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
                         {errorPlaca && <p className="mt-1 text-[10px] font-bold text-red-600">{errorPlaca}</p>}
                       </div>
+                      {solicitudCambioVehiculo && (
+                        <p role="status" className={`rounded-xl p-3 text-xs ${solicitudCambioVehiculo.estado === 'pendiente' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200' : solicitudCambioVehiculo.estado === 'aprobada' ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
+                          {solicitudCambioVehiculo.estado === 'pendiente'
+                            ? 'Cambio enviado. Tu vehículo activo no cambiará hasta que administración lo apruebe.'
+                            : solicitudCambioVehiculo.estado === 'aprobada'
+                              ? 'Tu último cambio de vehículo fue aprobado.'
+                              : `Tu último cambio fue rechazado${solicitudCambioVehiculo.motivo_revision ? `: ${solicitudCambioVehiculo.motivo_revision}` : '.'}`}
+                        </p>
+                      )}
                     </div>
-                    <button type="submit" disabled={guardandoPerfil || Boolean(errorPlaca)} className="w-full rounded-xl bg-[#FF5722] py-3 text-sm font-bold text-white shadow-md transition hover:bg-[#F4511E] disabled:cursor-not-allowed disabled:opacity-50">
+                    <button type="submit" disabled={guardandoPerfil || Boolean(errorPlaca) || solicitudCambioVehiculo?.estado === 'pendiente'} className="w-full rounded-xl bg-[#FF5722] py-3 text-sm font-bold text-white shadow-md transition hover:bg-[#F4511E] disabled:cursor-not-allowed disabled:opacity-50">
                       {guardandoPerfil ? 'Guardando…' : 'Guardar datos del vehículo'}
                     </button>
+                    {tipoVehiculoSolicitado !== (usuario.tipo_vehiculo || 'moto') && solicitudCambioVehiculo?.estado !== 'pendiente' && (
+                      <button type="button" onClick={() => void solicitarCambioVehiculo()} disabled={enviandoCambioVehiculo || Boolean(errorPlaca)} className="w-full rounded-xl border border-orange-200 bg-orange-50 py-3 text-sm font-bold text-[#D84315] transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-orange-900 dark:bg-orange-950/30 dark:text-orange-300">
+                        {enviandoCambioVehiculo ? 'Enviando solicitud…' : 'Solicitar cambio de tipo'}
+                      </button>
+                    )}
                   </form>
                 )}
               </div>
@@ -5645,6 +5861,7 @@ export default function App() {
             )}
 
             {seccionAdmin === 'solicitudes' && (
+            <>
             <AdminAccordion
               title="Postulaciones de repartidores"
               darkMode={darkMode}
@@ -5661,7 +5878,7 @@ export default function App() {
                         <p className="break-all text-slate-500">{postulacion.email}</p>
                         <p><strong>Teléfono:</strong> {postulacion.telefono} <span className={postulacion.telefono_verificado ? 'text-emerald-600' : 'text-amber-600'}>({postulacion.telefono_verificado ? 'comprobado presencialmente' : 'pendiente de comprobación'})</span></p>
                         <p><strong>Cédula:</strong> {postulacion.cedula}</p>
-                        <p><strong>Vehículo:</strong> {postulacion.vehiculo} · <strong>Placa:</strong> {postulacion.placa}</p>
+                        <p><strong>Vehículo:</strong> {etiquetaTipoVehiculo(postulacion.tipo_vehiculo)} · {postulacion.vehiculo} · <strong>Placa:</strong> {postulacion.placa}</p>
                         <p className="text-[10px] text-slate-500">
                           Correo confirmado · {postulacion.estado === 'aprobada' ? 'Esperando que cree su contraseña' : `Postuló ${new Date(postulacion.creado_en).toLocaleString('es-VE')}`}
                         </p>
@@ -5687,6 +5904,36 @@ export default function App() {
                 ))}
               </div>
             </AdminAccordion>
+            <AdminAccordion
+              title="Cambios de vehículo por aprobar"
+              darkMode={darkMode}
+              badge={<span className="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-700">{solicitudesCambioVehiculoAdmin.length}</span>}
+            >
+              {solicitudesCambioVehiculoAdmin.length === 0 ? (
+                <p className="py-4 text-center text-xs text-slate-500">No hay cambios de vehículo pendientes.</p>
+              ) : (
+                <div className="space-y-3">
+                  {solicitudesCambioVehiculoAdmin.map(solicitud => (
+                    <article key={solicitud.id} className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-700 bg-slate-950/70' : 'border-slate-200 bg-white'}`}>
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="space-y-1 text-xs">
+                          <h3 className="font-black">{solicitud.nombre}</h3>
+                          <p className="break-all text-slate-500">{solicitud.email} · {solicitud.telefono}</p>
+                          <p><strong>Cambio:</strong> {etiquetaTipoVehiculo(solicitud.tipo_vehiculo_actual)} → {etiquetaTipoVehiculo(solicitud.tipo_vehiculo_solicitado)}</p>
+                          <p><strong>Vehículo:</strong> {solicitud.vehiculo} · <strong>Placa:</strong> {solicitud.placa}</p>
+                          <p className="text-[10px] text-slate-500">Solicitado {new Date(solicitud.creado_en).toLocaleString('es-VE')}</p>
+                        </div>
+                        <div className="flex shrink-0 gap-2">
+                          <button type="button" onClick={() => void revisarCambioVehiculo(solicitud, 'approve')} className="rounded-xl bg-emerald-600 px-3 py-2 text-[11px] font-bold text-white transition hover:bg-emerald-700">Aprobar</button>
+                          <button type="button" onClick={() => void revisarCambioVehiculo(solicitud, 'reject')} className="rounded-xl border border-red-200 px-3 py-2 text-[11px] font-bold text-red-700 transition hover:bg-red-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950/30">Rechazar</button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </AdminAccordion>
+            </>
             )}
 
             {seccionAdmin === 'pedidos' && (
@@ -5852,16 +6099,17 @@ export default function App() {
             )}
             {seccionAdmin === 'tarifas' && (
             <AdminAccordion
-              title="Tarifas de envíos y viajes"
+              title="Tarifas por tipo de vehículo"
               darkMode={darkMode}
               badge={tasasCambio ? <span className="text-xs font-bold text-[#FF5722]">Dólar BCV · {formatoMoneda(tasasCambio.bolivaresPorDolar)}</span> : undefined}
             >
               <div className="space-y-4">
               <form onSubmit={guardarTarifasAdmin} className="grid gap-3 sm:grid-cols-2">
                 {([
-                  ['enviosPorKm', 'Envíos por kilómetro (USD)'],
-                  ['viajesDesde1KmPorKm', `Viajes desde 1 km y menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                  ['viajesLargosPorKm', `Viajes largos desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                  ['enviosPorKm', 'Moto · Envíos por kilómetro (USD)'],
+                  ['viajesDesde1KmPorKm', `Moto · Viajes desde 1 km y menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                  ['viajesLargosPorKm', `Moto · Viajes largos desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                  ['carroPorKm', 'Carro por kilómetro (USD)'],
                   ['tarifaMinima', 'Tarifa mínima (USD)'],
                   ['comisionPorcentaje', 'Comisión de Llévalo (%)']
                 ] as const).map(([field, label]) => (

@@ -25,6 +25,7 @@ const chatMediaBodyParser = express.raw({ type: '*/*', limit: MAX_CHAT_MEDIA_BYT
 interface PedidoHistorialRepartidor {
   id: number;
   tipo_servicio: string;
+  tipo_vehiculo: 'moto' | 'carro';
   origen_texto: string;
   destino_texto: string;
   tarifa: string;
@@ -65,6 +66,7 @@ const initTables = async () => {
         repartidor_vehiculo_foto TEXT,
         repartidor_calificacion NUMERIC(3,2) DEFAULT 5.0,
         tipo_servicio VARCHAR(50) NOT NULL,
+        tipo_vehiculo VARCHAR(10) NOT NULL DEFAULT 'moto' CHECK (tipo_vehiculo IN ('moto', 'carro')),
         descripcion TEXT NOT NULL,
         origen_texto TEXT NOT NULL,
         origen_lat DOUBLE PRECISION NOT NULL,
@@ -107,6 +109,8 @@ const initTables = async () => {
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS repartidor_foto TEXT;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS repartidor_vehiculo_foto TEXT;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS repartidor_calificacion NUMERIC(3,2) DEFAULT 5.0;
+      ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS tipo_vehiculo VARCHAR(10) NOT NULL DEFAULT 'moto'
+        CHECK (tipo_vehiculo IN ('moto', 'carro'));
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS repartidor_lat DOUBLE PRECISION;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS repartidor_lon DOUBLE PRECISION;
       ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS metodo_pago VARCHAR(30) DEFAULT 'no_aplica';
@@ -613,8 +617,13 @@ router.post('/', requireRole('cliente'), async (req: Request, res: Response): Pr
     cliente_foto, tipo_servicio, descripcion,
     origen_texto, origen_lat, origen_lon,
     destino_texto, destino_lat, destino_lon, distancia_km, tiempo_min, tarifa,
-    metodo_pago, referencia_pago, empresa_ubicacion_en, campana_id
+    metodo_pago, referencia_pago, empresa_ubicacion_en, campana_id, tipo_vehiculo
   } = req.body ?? {};
+  const tipoVehiculo: 'moto' | 'carro' | null = tipo_vehiculo === undefined
+    ? 'moto'
+    : tipo_vehiculo === 'moto' || tipo_vehiculo === 'carro'
+      ? tipo_vehiculo
+      : null;
 
   let origenTexto = typeof origen_texto === 'string' ? origen_texto.trim() : '';
   let origenLat = Number(origen_lat);
@@ -642,10 +651,10 @@ router.post('/', requireRole('cliente'), async (req: Request, res: Response): Pr
     console.error('No se pudo cargar la configuración de tarifas al crear un pedido:', error);
     return res.status(503).json({ error: 'No se pudieron cargar las tarifas actuales.' });
   }
-  const montoCalculado = calcularTarifa(tipo_servicio, distancia, tarifas);
+  const montoCalculado = calcularTarifa(tipo_servicio, distancia, tarifas, tipoVehiculo ?? 'moto');
   const gananciaRepartidor = calcularGananciaRepartidor(montoCalculado, tarifas.comisionPorcentaje);
 
-  if (!serviciosPermitidos.includes(tipo_servicio)
+  if (!serviciosPermitidos.includes(tipo_servicio) || !tipoVehiculo
     || typeof descripcion !== 'string' || !descripcion.trim() || descripcion.length > 500
     || !origenTexto || origenTexto.length > 300
     || !destinoTexto || destinoTexto.length > 300
@@ -803,21 +812,21 @@ router.post('/', requireRole('cliente'), async (req: Request, res: Response): Pr
 
     const result = await client.query(
       `INSERT INTO pedidos
-      (cliente_id, cliente_nombre, cliente_cedula, cliente_foto, tipo_servicio, descripcion,
+      (cliente_id, cliente_nombre, cliente_cedula, cliente_foto, tipo_servicio, tipo_vehiculo, descripcion,
        origen_texto, origen_lat, origen_lon, destino_texto, destino_lat, destino_lon,
        distancia_km, tiempo_min, tarifa, tarifa_original, tarifa_repartidor, metodo_pago, estado_pago, referencia_pago,
        empresa_user_id, empresa_nombre, pago_confirmado_por, pago_confirmado_en, campana_id, descuento_campana,
        estado, publicado_en)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-              $18, $19, $20, $21, $22, $23::integer,
-              CASE WHEN $24 THEN CURRENT_TIMESTAMP ELSE NULL END, $25, $26, 'pendiente',
-              CASE WHEN $18::varchar IN ('pago_movil', 'binance') THEN NULL ELSE CURRENT_TIMESTAMP END)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+              $19, $20, $21, $22, $23, $24::integer,
+              CASE WHEN $25 THEN CURRENT_TIMESTAMP ELSE NULL END, $26, $27, 'pendiente',
+              CASE WHEN $19::varchar IN ('pago_movil', 'binance') THEN NULL ELSE CURRENT_TIMESTAMP END)
       RETURNING *`,
       [
         authUser.id, cliente.rows[0].nombre,
         null,
         typeof cliente_foto === 'string' ? cliente_foto : '',
-        tipo_servicio, descripcion.trim(), origenTexto, origenLat, origenLon,
+        tipo_servicio, tipoVehiculo, descripcion.trim(), origenTexto, origenLat, origenLon,
         destinoTexto, destinoLat, destinoLon, distancia, tiempo, montoCliente, montoCalculado, gananciaRepartidor,
         metodoPago, estadoPago, referenciaPago || null,
         empresaUserId, empresaNombre, null, metodoPago === 'campana',
@@ -910,7 +919,7 @@ router.get('/historial/repartidor', requireRole('repartidor'), async (req: Reque
   try {
     await tablasPedidosListas;
     const resultado = await pool.query<PedidoHistorialRepartidor>(
-      `SELECT id, tipo_servicio, origen_texto, destino_texto, tarifa_repartidor::text AS tarifa,
+      `SELECT id, tipo_servicio, tipo_vehiculo, origen_texto, destino_texto, tarifa_repartidor::text AS tarifa,
               creado_en, completado_en
        FROM pedidos
        WHERE repartidor_id = $1
@@ -951,7 +960,7 @@ router.get('/', async (req: Request, res: Response): Promise<any> => {
         [authUser.id]
       )
       : await pool.query(
-        `SELECT id, cliente_id, cliente_nombre, empresa_nombre, tipo_servicio, descripcion,
+        `SELECT id, cliente_id, cliente_nombre, empresa_nombre, tipo_servicio, tipo_vehiculo, descripcion,
                 origen_texto, origen_lat, origen_lon, destino_texto, destino_lat, destino_lon,
                 distancia_km, tiempo_min, tarifa_repartidor AS tarifa, metodo_pago, estado_pago, estado, repartidor_id, repartidor_nombre,
                 repartidor_vehiculo, repartidor_placa, repartidor_foto, repartidor_vehiculo_foto,
@@ -959,6 +968,7 @@ router.get('/', async (req: Request, res: Response): Promise<any> => {
                 iniciado_en, completado_en
          FROM pedidos
          WHERE (estado IN ('pendiente', 'postulado')
+                AND tipo_vehiculo = COALESCE((SELECT tipo_vehiculo FROM usuarios WHERE id = $1), 'moto')
                 AND (metodo_pago IN ('efectivo', 'no_aplica') OR estado_pago = 'pagado'))
             OR (repartidor_id = $1 AND (
                   estado IN ('aceptado', 'entregado_repartidor')
@@ -1018,7 +1028,7 @@ router.post('/:id/postular', requireRole('repartidor'), async (req: Request, res
   try {
     await client.query('BEGIN');
     const pedido = await client.query(
-      'SELECT cliente_id, estado, publicado_en, metodo_pago, estado_pago FROM pedidos WHERE id = $1 FOR UPDATE',
+      'SELECT cliente_id, tipo_vehiculo, estado, publicado_en, metodo_pago, estado_pago FROM pedidos WHERE id = $1 FOR UPDATE',
       [id]
     );
     if (pedido.rows.length === 0) {
@@ -1045,7 +1055,7 @@ router.post('/:id/postular', requireRole('repartidor'), async (req: Request, res
     }
 
     const repartidor = await client.query(
-      `SELECT nombre, vehiculo, placa, vehiculo_foto, calificacion
+      `SELECT nombre, tipo_vehiculo, vehiculo, placa, vehiculo_foto, calificacion
        FROM usuarios
        WHERE id = $1 AND (rol = $2 OR es_admin = TRUE)
          AND correo_verificado = TRUE`,
@@ -1054,6 +1064,10 @@ router.post('/:id/postular', requireRole('repartidor'), async (req: Request, res
     if (repartidor.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(401).json({ error: 'La cuenta de repartidor ya no está disponible.' });
+    }
+    if (repartidor.rows[0].tipo_vehiculo !== pedido.rows[0].tipo_vehiculo) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Este pedido requiere un tipo de vehículo diferente al registrado en tu cuenta.' });
     }
     if (!repartidor.rows[0].vehiculo || !repartidor.rows[0].placa) {
       await client.query('ROLLBACK');
