@@ -4,7 +4,10 @@ export interface ConfiguracionTarifas {
   viajesLargosPorKm: number;
   viajesLargosDesdeKm: number;
   tarifaMinima: number;
-  carroPorKm: number;
+  carroEnviosPorKm: number;
+  carroViajesDesde1KmPorKm: number;
+  carroViajesLargosPorKm: number;
+  carroPorKm?: number;
   comisionPorcentaje: number;
 }
 
@@ -18,6 +21,9 @@ export const TARIFAS_POR_DEFECTO: ConfiguracionTarifas = {
   viajesLargosPorKm: 0.38,
   viajesLargosDesdeKm: VIAJES_LARGOS_DESDE_KM,
   tarifaMinima: 1.5,
+  carroEnviosPorKm: 0.75,
+  carroViajesDesde1KmPorKm: 0.75,
+  carroViajesLargosPorKm: 0.75,
   carroPorKm: 0.75,
   comisionPorcentaje: 0
 };
@@ -30,7 +36,9 @@ export const esConfiguracionTarifasValida = (value: unknown): value is Configura
     tarifas.viajesDesde1KmPorKm,
     tarifas.viajesLargosPorKm,
     tarifas.tarifaMinima,
-    tarifas.carroPorKm
+    tarifas.carroEnviosPorKm,
+    tarifas.carroViajesDesde1KmPorKm,
+    tarifas.carroViajesLargosPorKm
   ];
   return montos.every(monto => typeof monto === 'number' && Number.isFinite(monto) && monto > 0 && monto <= 1000)
     && typeof tarifas.comisionPorcentaje === 'number'
@@ -48,11 +56,14 @@ export const tarifaPorKilometro = (
   tarifas: ConfiguracionTarifas = TARIFAS_POR_DEFECTO,
   tipoVehiculo: TipoVehiculo = 'moto'
 ): number => {
-  if (tipoVehiculo === 'carro') return tarifas.carroPorKm;
-  if (tipoServicio !== 'viajes') return tarifas.enviosPorKm;
-  return distanciaKm >= tarifas.viajesLargosDesdeKm
-    ? tarifas.viajesLargosPorKm
-    : tarifas.viajesDesde1KmPorKm;
+  if (tipoServicio !== 'viajes') {
+    return tipoVehiculo === 'carro' ? tarifas.carroEnviosPorKm : tarifas.enviosPorKm;
+  }
+  const esViajeLargo = distanciaKm >= tarifas.viajesLargosDesdeKm;
+  if (tipoVehiculo === 'carro') {
+    return esViajeLargo ? tarifas.carroViajesLargosPorKm : tarifas.carroViajesDesde1KmPorKm;
+  }
+  return esViajeLargo ? tarifas.viajesLargosPorKm : tarifas.viajesDesde1KmPorKm;
 };
 
 export const calcularTarifa = (

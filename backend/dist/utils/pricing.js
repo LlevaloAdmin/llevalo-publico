@@ -8,6 +8,9 @@ exports.TARIFAS_POR_DEFECTO = {
     viajesLargosPorKm: 0.38,
     viajesLargosDesdeKm: exports.VIAJES_LARGOS_DESDE_KM,
     tarifaMinima: 1.5,
+    carroEnviosPorKm: 0.75,
+    carroViajesDesde1KmPorKm: 0.75,
+    carroViajesLargosPorKm: 0.75,
     carroPorKm: 0.75,
     comisionPorcentaje: 0
 };
@@ -20,7 +23,9 @@ const esConfiguracionTarifasValida = (value) => {
         tarifas.viajesDesde1KmPorKm,
         tarifas.viajesLargosPorKm,
         tarifas.tarifaMinima,
-        tarifas.carroPorKm
+        tarifas.carroEnviosPorKm,
+        tarifas.carroViajesDesde1KmPorKm,
+        tarifas.carroViajesLargosPorKm
     ];
     return montos.every(monto => typeof monto === 'number' && Number.isFinite(monto) && monto > 0 && monto <= 1000)
         && typeof tarifas.comisionPorcentaje === 'number'
@@ -32,13 +37,14 @@ exports.esConfiguracionTarifasValida = esConfiguracionTarifasValida;
 const calcularGananciaRepartidor = (tarifa, comisionPorcentaje) => Number((tarifa * (1 - comisionPorcentaje / 100)).toFixed(2));
 exports.calcularGananciaRepartidor = calcularGananciaRepartidor;
 const tarifaPorKilometro = (tipoServicio, distanciaKm, tarifas = exports.TARIFAS_POR_DEFECTO, tipoVehiculo = 'moto') => {
-    if (tipoVehiculo === 'carro')
-        return tarifas.carroPorKm;
-    if (tipoServicio !== 'viajes')
-        return tarifas.enviosPorKm;
-    return distanciaKm >= tarifas.viajesLargosDesdeKm
-        ? tarifas.viajesLargosPorKm
-        : tarifas.viajesDesde1KmPorKm;
+    if (tipoServicio !== 'viajes') {
+        return tipoVehiculo === 'carro' ? tarifas.carroEnviosPorKm : tarifas.enviosPorKm;
+    }
+    const esViajeLargo = distanciaKm >= tarifas.viajesLargosDesdeKm;
+    if (tipoVehiculo === 'carro') {
+        return esViajeLargo ? tarifas.carroViajesLargosPorKm : tarifas.carroViajesDesde1KmPorKm;
+    }
+    return esViajeLargo ? tarifas.viajesLargosPorKm : tarifas.viajesDesde1KmPorKm;
 };
 exports.tarifaPorKilometro = tarifaPorKilometro;
 const calcularTarifa = (tipoServicio, distanciaKm, tarifas = exports.TARIFAS_POR_DEFECTO, tipoVehiculo = 'moto') => {

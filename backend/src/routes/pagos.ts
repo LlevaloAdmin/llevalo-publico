@@ -36,7 +36,10 @@ const tarifasParaCliente = (tarifas: ConfiguracionTarifas) => ({
   viajesLargosPorKm: tarifas.viajesLargosPorKm,
   viajesLargosDesdeKm: tarifas.viajesLargosDesdeKm,
   tarifaMinima: tarifas.tarifaMinima,
-  carroPorKm: tarifas.carroPorKm,
+  carroPorKm: tarifas.carroEnviosPorKm,
+  carroEnviosPorKm: tarifas.carroEnviosPorKm,
+  carroViajesDesde1KmPorKm: tarifas.carroViajesDesde1KmPorKm,
+  carroViajesLargosPorKm: tarifas.carroViajesLargosPorKm,
   viajesCortoPorKm: tarifas.viajesLargosPorKm,
   viajesLargoPorKm: tarifas.viajesDesde1KmPorKm,
   monedaVisualizacion: 'VES'
@@ -108,7 +111,9 @@ router.put('/admin/tarifas', requireAdmin, adminActionRateLimit, async (req: Req
     viajesDesde1KmPorKm: body.viajesDesde1KmPorKm ?? body.viajesLargoPorKm,
     viajesLargosPorKm: body.viajesLargosPorKm ?? body.viajesCortoPorKm,
     tarifaMinima: body.tarifaMinima,
-    carroPorKm: body.carroPorKm,
+    carroEnviosPorKm: body.carroEnviosPorKm ?? body.carroPorKm,
+    carroViajesDesde1KmPorKm: body.carroViajesDesde1KmPorKm ?? body.carroPorKm,
+    carroViajesLargosPorKm: body.carroViajesLargosPorKm ?? body.carroPorKm,
     comisionPorcentaje: body.comisionPorcentaje
   };
   if (!esConfiguracionTarifasValida(configuracionRecibida)) {
