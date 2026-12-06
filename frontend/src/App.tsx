@@ -4843,11 +4843,10 @@ export default function App() {
                         <div>
                           <p>Vehículo: <strong>{tipoVehiculoSolicitud === 'carro' ? 'Carro' : 'Moto'}</strong></p>
                           <p>Distancia: <strong>{distanciaKm} km</strong></p>
-                          <p className="text-[10px] text-slate-500">${costoPorKm.toFixed(2)}/km · mínimo ${tarifaMinima.toFixed(2)}</p>
                         </div>
-                        <div className="text-right">
-                          <p className="text-sm font-black text-[#FF5722]">{tarifaEnBolivares || `$${tarifaTotal} USD`}</p>
-                          <p className="text-[10px] text-slate-400">Base: ${tarifaTotal} USD</p>
+                        <div className="flex flex-wrap items-baseline justify-end gap-x-2 text-right">
+                          {tarifaEnBolivares && <p className="text-sm font-black text-[#FF5722]">{tarifaEnBolivares}</p>}
+                          <p className="text-[10px] text-slate-500">${tarifaUsd.toFixed(2)} USD</p>
                         </div>
                       </div>
                       )}
@@ -5045,12 +5044,11 @@ export default function App() {
                                 </section>
                                 <div className={`flex items-center justify-between gap-3 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-orange-50/60'}`}>
                                   <div>
-                                    <p className="text-[10px] font-bold text-slate-500">Tarifa por km · ${costoPorKm.toFixed(2)}/km</p>
-                                    <p className="mt-1 text-sm font-black">Total de la ruta</p>
+                                    <p className="text-sm font-black">Total de la ruta</p>
                                   </div>
-                                  <div className="text-right">
-                                    <p className="text-lg font-black text-[#FF5722]">{tarifaEnBolivares || `$${tarifaTotal} USD`}</p>
-                                    <p className="text-[10px] text-slate-500">Mínimo ${tarifaMinima.toFixed(2)} USD</p>
+                                  <div className="flex flex-wrap items-baseline justify-end gap-x-2 text-right">
+                                    {tarifaEnBolivares && <p className="text-lg font-black text-[#FF5722]">{tarifaEnBolivares}</p>}
+                                    <p className="text-[10px] text-slate-500">${tarifaUsd.toFixed(2)} USD</p>
                                   </div>
                                 </div>
                                 <div className="flex gap-3">
@@ -5119,7 +5117,7 @@ export default function App() {
 
                                 <div className={`grid grid-cols-2 gap-3 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
                                   <div><p className="text-[10px] font-bold text-slate-500">Ruta y vehículo</p><p className="mt-1 text-sm font-black">{tipoVehiculoSolicitud === 'carro' ? 'Carro' : 'Moto'} · {distanciaKm} km</p></div>
-                                  <div className="text-right"><p className="text-[10px] font-bold text-slate-500">Total</p><p className="mt-1 text-sm font-black text-[#FF5722]">${totalConCampanaUsd.toFixed(2)} USD</p><p className="text-xs font-bold">{totalConCampanaBs || (totalConCampanaUsd === 0 ? '$0.00' : 'Tasa BCV no disponible')}</p>{descuentoCampanaEstimado > 0 && <p className="text-[10px] text-slate-500">Antes ${tarifaUsd.toFixed(2)} · ahorro ${descuentoCampanaEstimado.toFixed(2)}</p>}</div>
+                                  <div className="text-right"><p className="text-[10px] font-bold text-slate-500">Total</p><div className="mt-1 flex flex-wrap items-baseline justify-end gap-x-2">{totalConCampanaBs && <p className="text-sm font-black text-[#FF5722]">{totalConCampanaBs}</p>}{!totalConCampanaBs && totalConCampanaUsd > 0 && <p className="text-[10px] text-slate-500">Tasa BCV no disponible</p>}<p className="text-xs font-bold">${totalConCampanaUsd.toFixed(2)} USD</p></div>{descuentoCampanaEstimado > 0 && <p className="text-[10px] text-slate-500">Antes ${tarifaUsd.toFixed(2)} · ahorro ${descuentoCampanaEstimado.toFixed(2)}</p>}</div>
                                 </div>
 
                                 {errorTarifas && <p role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">{errorTarifas}</p>}
