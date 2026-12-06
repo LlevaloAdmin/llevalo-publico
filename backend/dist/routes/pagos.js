@@ -30,6 +30,7 @@ const obtenerId = (value) => {
 };
 const tarifasParaCliente = (tarifas) => ({
     enviosPorKm: tarifas.enviosPorKm,
+    enviosLargosPorKm: tarifas.enviosLargosPorKm,
     viajesDesde1KmPorKm: tarifas.viajesDesde1KmPorKm,
     viajesLargosPorKm: tarifas.viajesLargosPorKm,
     viajesLargosDesdeKm: tarifas.viajesLargosDesdeKm,
@@ -39,6 +40,7 @@ const tarifasParaCliente = (tarifas) => ({
     enviosCarroTarifaMinima: tarifas.enviosCarroTarifaMinima,
     carroPorKm: tarifas.carroEnviosPorKm,
     carroEnviosPorKm: tarifas.carroEnviosPorKm,
+    carroEnviosLargosPorKm: tarifas.carroEnviosLargosPorKm,
     carroViajesDesde1KmPorKm: tarifas.carroViajesDesde1KmPorKm,
     carroViajesLargosPorKm: tarifas.carroViajesLargosPorKm,
     viajesCortoPorKm: tarifas.viajesLargosPorKm,
@@ -109,6 +111,7 @@ router.put('/admin/tarifas', auth_1.requireAdmin, rateLimits_1.adminActionRateLi
     const body = req.body ?? {};
     const configuracionRecibida = {
         enviosPorKm: body.enviosPorKm,
+        enviosLargosPorKm: body.enviosLargosPorKm ?? body.enviosPorKm,
         viajesDesde1KmPorKm: body.viajesDesde1KmPorKm ?? body.viajesLargoPorKm,
         viajesLargosPorKm: body.viajesLargosPorKm ?? body.viajesCortoPorKm,
         tarifaMinima: body.tarifaMinima,
@@ -116,6 +119,7 @@ router.put('/admin/tarifas', auth_1.requireAdmin, rateLimits_1.adminActionRateLi
         enviosMotoTarifaMinima: body.enviosMotoTarifaMinima ?? body.tarifaMinima,
         enviosCarroTarifaMinima: body.enviosCarroTarifaMinima ?? body.tarifaMinima,
         carroEnviosPorKm: body.carroEnviosPorKm ?? body.carroPorKm,
+        carroEnviosLargosPorKm: body.carroEnviosLargosPorKm ?? body.carroEnviosPorKm ?? body.carroPorKm,
         carroViajesDesde1KmPorKm: body.carroViajesDesde1KmPorKm ?? body.carroPorKm,
         carroViajesLargosPorKm: body.carroViajesLargosPorKm ?? body.carroPorKm,
         comisionPorcentaje: body.comisionMotoPorcentaje ?? body.comisionPorcentaje,

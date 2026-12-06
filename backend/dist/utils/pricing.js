@@ -4,6 +4,7 @@ exports.calcularTarifa = exports.tarifaPorKilometro = exports.comisionPorTipoVeh
 exports.VIAJES_LARGOS_DESDE_KM = 25;
 exports.TARIFAS_POR_DEFECTO = {
     enviosPorKm: 0.5,
+    enviosLargosPorKm: 0.5,
     viajesDesde1KmPorKm: 0.28,
     viajesLargosPorKm: 0.38,
     viajesLargosDesdeKm: exports.VIAJES_LARGOS_DESDE_KM,
@@ -12,6 +13,7 @@ exports.TARIFAS_POR_DEFECTO = {
     enviosMotoTarifaMinima: 1.7,
     enviosCarroTarifaMinima: 2,
     carroEnviosPorKm: 0.75,
+    carroEnviosLargosPorKm: 0.75,
     carroViajesDesde1KmPorKm: 0.75,
     carroViajesLargosPorKm: 0.75,
     carroPorKm: 0.75,
@@ -25,6 +27,7 @@ const esConfiguracionTarifasValida = (value) => {
     const tarifas = value;
     const montos = [
         tarifas.enviosPorKm,
+        tarifas.enviosLargosPorKm,
         tarifas.viajesDesde1KmPorKm,
         tarifas.viajesLargosPorKm,
         tarifas.tarifaMinima,
@@ -32,6 +35,7 @@ const esConfiguracionTarifasValida = (value) => {
         tarifas.enviosMotoTarifaMinima,
         tarifas.enviosCarroTarifaMinima,
         tarifas.carroEnviosPorKm,
+        tarifas.carroEnviosLargosPorKm,
         tarifas.carroViajesDesde1KmPorKm,
         tarifas.carroViajesLargosPorKm
     ];
@@ -51,7 +55,11 @@ const comisionPorTipoVehiculo = (tipoVehiculo, tarifas = exports.TARIFAS_POR_DEF
 exports.comisionPorTipoVehiculo = comisionPorTipoVehiculo;
 const tarifaPorKilometro = (tipoServicio, distanciaKm, tarifas = exports.TARIFAS_POR_DEFECTO, tipoVehiculo = 'moto') => {
     if (tipoServicio !== 'viajes') {
-        return tipoVehiculo === 'carro' ? tarifas.carroEnviosPorKm : tarifas.enviosPorKm;
+        const esEnvioLargo = distanciaKm >= tarifas.viajesLargosDesdeKm;
+        if (tipoVehiculo === 'carro') {
+            return esEnvioLargo ? tarifas.carroEnviosLargosPorKm : tarifas.carroEnviosPorKm;
+        }
+        return esEnvioLargo ? tarifas.enviosLargosPorKm : tarifas.enviosPorKm;
     }
     const esViajeLargo = distanciaKm >= tarifas.viajesLargosDesdeKm;
     if (tipoVehiculo === 'carro') {

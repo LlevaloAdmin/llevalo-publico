@@ -10,6 +10,7 @@ const asegurarTablaConfiguracion = () => {
       CREATE TABLE IF NOT EXISTS configuracion_tarifas (
         id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
         envios_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.50,
+        envios_largos_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.50,
         viajes_corto_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.38,
         viajes_largo_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.28,
         tarifa_minima NUMERIC(10, 2) NOT NULL DEFAULT 1.50,
@@ -19,6 +20,7 @@ const asegurarTablaConfiguracion = () => {
         version_minimos_envios SMALLINT NOT NULL DEFAULT 0,
         carro_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.75,
         carro_envios_por_km NUMERIC(10, 2) DEFAULT 0.75,
+        carro_envios_largos_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.75,
         carro_viajes_corto_por_km NUMERIC(10, 2) DEFAULT 0.75,
         carro_viajes_largo_por_km NUMERIC(10, 2) DEFAULT 0.75,
         comision_porcentaje NUMERIC(5, 2) NOT NULL DEFAULT 0
@@ -102,6 +104,14 @@ const asegurarTablaConfiguracion = () => {
         ADD COLUMN IF NOT EXISTS carro_viajes_corto_por_km NUMERIC(10, 2);
       ALTER TABLE configuracion_tarifas
         ADD COLUMN IF NOT EXISTS carro_viajes_largo_por_km NUMERIC(10, 2);
+      ALTER TABLE configuracion_tarifas
+        ADD COLUMN IF NOT EXISTS envios_largos_por_km NUMERIC(10, 2);
+      ALTER TABLE configuracion_tarifas
+        ADD COLUMN IF NOT EXISTS carro_envios_largos_por_km NUMERIC(10, 2);
+      UPDATE configuracion_tarifas
+      SET envios_largos_por_km = COALESCE(envios_largos_por_km, envios_por_km, 0.50),
+          carro_envios_largos_por_km = COALESCE(carro_envios_largos_por_km, carro_envios_por_km, carro_por_km, 0.75)
+      WHERE envios_largos_por_km IS NULL OR carro_envios_largos_por_km IS NULL;
       UPDATE configuracion_tarifas
       SET carro_envios_por_km = COALESCE(carro_envios_por_km, carro_por_km, 0.75),
           carro_viajes_corto_por_km = COALESCE(carro_viajes_corto_por_km, carro_por_km, 0.75),
@@ -110,6 +120,10 @@ const asegurarTablaConfiguracion = () => {
          OR carro_viajes_corto_por_km IS NULL
          OR carro_viajes_largo_por_km IS NULL;
       ALTER TABLE configuracion_tarifas
+        ALTER COLUMN envios_largos_por_km SET DEFAULT 0.50,
+        ALTER COLUMN envios_largos_por_km SET NOT NULL,
+        ALTER COLUMN carro_envios_largos_por_km SET DEFAULT 0.75,
+        ALTER COLUMN carro_envios_largos_por_km SET NOT NULL,
         ALTER COLUMN carro_envios_por_km SET DEFAULT 0.75,
         ALTER COLUMN carro_envios_por_km SET NOT NULL,
         ALTER COLUMN carro_viajes_corto_por_km SET DEFAULT 0.75,
@@ -132,6 +146,7 @@ const asegurarTablaConfiguracion = () => {
 };
 const convertirFila = (fila) => ({
     enviosPorKm: Number(fila.envios_por_km),
+    enviosLargosPorKm: Number(fila.envios_largos_por_km),
     viajesDesde1KmPorKm: Number(fila.viajes_largo_por_km),
     viajesLargosPorKm: Number(fila.viajes_corto_por_km),
     viajesLargosDesdeKm: pricing_1.VIAJES_LARGOS_DESDE_KM,
@@ -141,6 +156,7 @@ const convertirFila = (fila) => ({
     enviosCarroTarifaMinima: Number(fila.envios_carro_tarifa_minima),
     carroPorKm: Number(fila.carro_por_km),
     carroEnviosPorKm: Number(fila.carro_envios_por_km),
+    carroEnviosLargosPorKm: Number(fila.carro_envios_largos_por_km),
     carroViajesDesde1KmPorKm: Number(fila.carro_viajes_corto_por_km),
     carroViajesLargosPorKm: Number(fila.carro_viajes_largo_por_km),
     comisionPorcentaje: Number(fila.comision_porcentaje),
@@ -149,9 +165,10 @@ const convertirFila = (fila) => ({
 });
 const obtenerConfiguracionTarifas = async () => {
     await asegurarTablaConfiguracion();
-    const result = await db_1.pool.query(`SELECT envios_por_km, viajes_corto_por_km, viajes_largo_por_km,
+    const result = await db_1.pool.query(`SELECT envios_por_km, envios_largos_por_km, viajes_corto_por_km, viajes_largo_por_km,
             tarifa_minima, carro_tarifa_minima, envios_moto_tarifa_minima,
             envios_carro_tarifa_minima, carro_por_km, carro_envios_por_km,
+            carro_envios_largos_por_km,
             carro_viajes_corto_por_km, carro_viajes_largo_por_km,
             comision_porcentaje, comision_moto_porcentaje, comision_carro_porcentaje
      FROM configuracion_tarifas WHERE id = 1`);
@@ -163,25 +180,29 @@ exports.obtenerConfiguracionTarifas = obtenerConfiguracionTarifas;
 const guardarConfiguracionTarifas = async (configuracion) => {
     await asegurarTablaConfiguracion();
     const result = await db_1.pool.query(`UPDATE configuracion_tarifas
-     SET envios_por_km = $1, viajes_corto_por_km = $2,
-         viajes_largo_por_km = $3, tarifa_minima = $4,
-         carro_por_km = $5, carro_envios_por_km = $5,
-         carro_viajes_corto_por_km = $6, carro_viajes_largo_por_km = $7,
-         carro_tarifa_minima = $8, envios_moto_tarifa_minima = $9,
-         envios_carro_tarifa_minima = $10, comision_porcentaje = $11,
-         comision_moto_porcentaje = $11, comision_carro_porcentaje = $12,
+     SET envios_por_km = $1, envios_largos_por_km = $2,
+         viajes_corto_por_km = $3, viajes_largo_por_km = $4,
+         tarifa_minima = $5, carro_por_km = $6,
+         carro_envios_por_km = $6, carro_envios_largos_por_km = $7,
+         carro_viajes_corto_por_km = $8, carro_viajes_largo_por_km = $9,
+         carro_tarifa_minima = $10, envios_moto_tarifa_minima = $11,
+         envios_carro_tarifa_minima = $12, comision_porcentaje = $13,
+         comision_moto_porcentaje = $13, comision_carro_porcentaje = $14,
          moneda_visualizacion = 'VES', actualizado_en = CURRENT_TIMESTAMP
      WHERE id = 1
-     RETURNING envios_por_km, viajes_corto_por_km, viajes_largo_por_km,
+     RETURNING envios_por_km, envios_largos_por_km, viajes_corto_por_km, viajes_largo_por_km,
                tarifa_minima, carro_tarifa_minima, envios_moto_tarifa_minima,
                envios_carro_tarifa_minima, carro_por_km, carro_envios_por_km,
+               carro_envios_largos_por_km,
                carro_viajes_corto_por_km, carro_viajes_largo_por_km,
                comision_porcentaje, comision_moto_porcentaje, comision_carro_porcentaje`, [
         configuracion.enviosPorKm,
+        configuracion.enviosLargosPorKm,
         configuracion.viajesLargosPorKm,
         configuracion.viajesDesde1KmPorKm,
         configuracion.tarifaMinima,
         configuracion.carroEnviosPorKm,
+        configuracion.carroEnviosLargosPorKm,
         configuracion.carroViajesDesde1KmPorKm,
         configuracion.carroViajesLargosPorKm,
         configuracion.carroTarifaMinima,

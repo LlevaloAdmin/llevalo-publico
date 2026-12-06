@@ -468,6 +468,7 @@ type ModoBusquedaAdmin = 'codigo' | 'fecha' | 'texto';
 
 interface ConfiguracionTarifas {
   enviosPorKm: number;
+  enviosLargosPorKm?: number;
   viajesDesde1KmPorKm: number;
   viajesLargosPorKm: number;
   viajesLargosDesdeKm: number;
@@ -476,6 +477,7 @@ interface ConfiguracionTarifas {
   enviosMotoTarifaMinima?: number;
   enviosCarroTarifaMinima?: number;
   carroEnviosPorKm: number;
+  carroEnviosLargosPorKm?: number;
   carroViajesDesde1KmPorKm: number;
   carroViajesLargosPorKm: number;
   carroPorKm?: number;
@@ -866,6 +868,7 @@ export default function App() {
   const [cargandoBusquedaAdmin, setCargandoBusquedaAdmin] = useState(false);
   const [configuracionTarifasAdmin, setConfiguracionTarifasAdmin] = useState<ConfiguracionTarifas>({
     enviosPorKm: 0.5,
+    enviosLargosPorKm: 0.5,
     viajesDesde1KmPorKm: 0.28,
     viajesLargosPorKm: 0.38,
     viajesLargosDesdeKm: 25,
@@ -874,6 +877,7 @@ export default function App() {
     enviosMotoTarifaMinima: 1.7,
     enviosCarroTarifaMinima: 2,
     carroEnviosPorKm: 0.75,
+    carroEnviosLargosPorKm: 0.75,
     carroViajesDesde1KmPorKm: 0.75,
     carroViajesLargosPorKm: 0.75,
     carroPorKm: 0.75,
@@ -882,17 +886,22 @@ export default function App() {
     comisionCarroPorcentaje: 0
   });
 
+  const tramoLargoDesdeKm = configuracionTarifas?.viajesLargosDesdeKm ?? 25;
   const costoPorKm = tipoVehiculoSolicitud === 'carro'
     ? serviceType === 'viajes'
-      ? (distanciaKm >= (configuracionTarifas?.viajesLargosDesdeKm ?? 25)
+      ? (distanciaKm >= tramoLargoDesdeKm
         ? configuracionTarifas?.carroViajesLargosPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75
         : configuracionTarifas?.carroViajesDesde1KmPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75)
-      : configuracionTarifas?.carroEnviosPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75
+      : distanciaKm >= tramoLargoDesdeKm
+        ? configuracionTarifas?.carroEnviosLargosPorKm ?? configuracionTarifas?.carroEnviosPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75
+        : configuracionTarifas?.carroEnviosPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75
     : serviceType === 'viajes'
-    ? (distanciaKm >= (configuracionTarifas?.viajesLargosDesdeKm ?? 25)
+    ? (distanciaKm >= tramoLargoDesdeKm
       ? configuracionTarifas?.viajesLargosPorKm ?? 0.38
       : configuracionTarifas?.viajesDesde1KmPorKm ?? 0.28)
-    : configuracionTarifas?.enviosPorKm ?? 0.5;
+    : distanciaKm >= tramoLargoDesdeKm
+      ? configuracionTarifas?.enviosLargosPorKm ?? configuracionTarifas?.enviosPorKm ?? 0.5
+      : configuracionTarifas?.enviosPorKm ?? 0.5;
   const tarifaMinima = serviceType === 'viajes'
     ? tipoVehiculoSolicitud === 'carro'
       ? configuracionTarifas?.carroTarifaMinima ?? configuracionTarifas?.tarifaMinima ?? 1.5
@@ -6198,11 +6207,13 @@ export default function App() {
                 {([
                   {
                     title: 'Envíos',
-                    description: 'Precio por kilómetro y tarifa mínima para cada vehículo.',
+                    description: `Precio por kilómetro según vehículo y distancia; el tramo largo comienza en ${configuracionTarifasAdmin.viajesLargosDesdeKm} km.`,
                     fields: [
-                      ['enviosPorKm', 'Moto · precio por km (USD)'],
+                      ['enviosPorKm', `Moto · menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                      ['enviosLargosPorKm', `Moto · desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
                       ['enviosMotoTarifaMinima', 'Moto · mínimo (USD)'],
-                      ['carroEnviosPorKm', 'Carro · precio por km (USD)'],
+                      ['carroEnviosPorKm', `Carro · menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                      ['carroEnviosLargosPorKm', `Carro · desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
                       ['enviosCarroTarifaMinima', 'Carro · mínimo (USD)']
                     ]
                   },
@@ -6244,6 +6255,10 @@ export default function App() {
                               ? configuracionTarifasAdmin.comisionMotoPorcentaje ?? configuracionTarifasAdmin.comisionPorcentaje ?? 0
                               : field === 'comisionCarroPorcentaje'
                                 ? configuracionTarifasAdmin.comisionCarroPorcentaje ?? configuracionTarifasAdmin.comisionPorcentaje ?? 0
+                                : field === 'enviosLargosPorKm'
+                                  ? configuracionTarifasAdmin.enviosLargosPorKm ?? configuracionTarifasAdmin.enviosPorKm
+                                  : field === 'carroEnviosLargosPorKm'
+                                    ? configuracionTarifasAdmin.carroEnviosLargosPorKm ?? configuracionTarifasAdmin.carroEnviosPorKm
                                 : configuracionTarifasAdmin[field] ?? configuracionTarifasAdmin.tarifaMinima}
                             onChange={event => setConfiguracionTarifasAdmin(current => ({ ...current, [field]: Number(event.target.value) }))}
                             className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`}

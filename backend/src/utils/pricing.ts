@@ -1,5 +1,6 @@
 export interface ConfiguracionTarifas {
   enviosPorKm: number;
+  enviosLargosPorKm: number;
   viajesDesde1KmPorKm: number;
   viajesLargosPorKm: number;
   viajesLargosDesdeKm: number;
@@ -8,6 +9,7 @@ export interface ConfiguracionTarifas {
   enviosMotoTarifaMinima: number;
   enviosCarroTarifaMinima: number;
   carroEnviosPorKm: number;
+  carroEnviosLargosPorKm: number;
   carroViajesDesde1KmPorKm: number;
   carroViajesLargosPorKm: number;
   carroPorKm?: number;
@@ -22,6 +24,7 @@ export const VIAJES_LARGOS_DESDE_KM = 25;
 
 export const TARIFAS_POR_DEFECTO: ConfiguracionTarifas = {
   enviosPorKm: 0.5,
+  enviosLargosPorKm: 0.5,
   viajesDesde1KmPorKm: 0.28,
   viajesLargosPorKm: 0.38,
   viajesLargosDesdeKm: VIAJES_LARGOS_DESDE_KM,
@@ -30,6 +33,7 @@ export const TARIFAS_POR_DEFECTO: ConfiguracionTarifas = {
   enviosMotoTarifaMinima: 1.7,
   enviosCarroTarifaMinima: 2,
   carroEnviosPorKm: 0.75,
+  carroEnviosLargosPorKm: 0.75,
   carroViajesDesde1KmPorKm: 0.75,
   carroViajesLargosPorKm: 0.75,
   carroPorKm: 0.75,
@@ -43,6 +47,7 @@ export const esConfiguracionTarifasValida = (value: unknown): value is Configura
   const tarifas = value as Record<string, unknown>;
   const montos = [
     tarifas.enviosPorKm,
+    tarifas.enviosLargosPorKm,
     tarifas.viajesDesde1KmPorKm,
     tarifas.viajesLargosPorKm,
     tarifas.tarifaMinima,
@@ -50,6 +55,7 @@ export const esConfiguracionTarifasValida = (value: unknown): value is Configura
     tarifas.enviosMotoTarifaMinima,
     tarifas.enviosCarroTarifaMinima,
     tarifas.carroEnviosPorKm,
+    tarifas.carroEnviosLargosPorKm,
     tarifas.carroViajesDesde1KmPorKm,
     tarifas.carroViajesLargosPorKm
   ];
@@ -78,7 +84,11 @@ export const tarifaPorKilometro = (
   tipoVehiculo: TipoVehiculo = 'moto'
 ): number => {
   if (tipoServicio !== 'viajes') {
-    return tipoVehiculo === 'carro' ? tarifas.carroEnviosPorKm : tarifas.enviosPorKm;
+    const esEnvioLargo = distanciaKm >= tarifas.viajesLargosDesdeKm;
+    if (tipoVehiculo === 'carro') {
+      return esEnvioLargo ? tarifas.carroEnviosLargosPorKm : tarifas.carroEnviosPorKm;
+    }
+    return esEnvioLargo ? tarifas.enviosLargosPorKm : tarifas.enviosPorKm;
   }
   const esViajeLargo = distanciaKm >= tarifas.viajesLargosDesdeKm;
   if (tipoVehiculo === 'carro') {
