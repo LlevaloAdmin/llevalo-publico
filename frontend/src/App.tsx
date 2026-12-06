@@ -867,8 +867,8 @@ export default function App() {
     viajesLargosDesdeKm: 25,
     tarifaMinima: 1.5,
     carroTarifaMinima: 1.5,
-    enviosMotoTarifaMinima: 1.5,
-    enviosCarroTarifaMinima: 1.5,
+    enviosMotoTarifaMinima: 1.7,
+    enviosCarroTarifaMinima: 2,
     carroEnviosPorKm: 0.75,
     carroViajesDesde1KmPorKm: 0.75,
     carroViajesLargosPorKm: 0.75,
@@ -4981,14 +4981,16 @@ export default function App() {
                             <div className="flex flex-1 items-center justify-center py-6">
                               <div className="w-full max-w-xl space-y-5">
                                 <div className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-100 bg-white'}`}>
-                                  <p className="text-[10px] font-black uppercase tracking-wide text-[#FF5722]">Ubicaciones confirmadas</p>
-                                  <p className="mt-2 text-xs font-semibold">{origenInput} <ArrowRight size={13} className="mx-1 inline text-slate-400" /> {destinoInput}</p>
+                                  <p className="text-xs font-semibold">
+                                    {origenInput === 'Ubicación actual' ? 'Origen' : origenInput}
+                                    <ArrowRight size={13} className="mx-1 inline text-slate-400" />
+                                    {destinoInput === 'Ubicación actual' ? 'Destino' : destinoInput}
+                                  </p>
                                   <p className="mt-1 text-[10px] text-slate-500">{distanciaKm} km · aproximadamente {tiempoEstimadoMin} min</p>
                                 </div>
                                 <section aria-labelledby="solicitud-vehiculo-title">
                                   <div className="mb-3">
                                     <h3 id="solicitud-vehiculo-title" className="text-sm font-black">¿Qué vehículo prefieres?</h3>
-                                    <p className="mt-0.5 text-[11px] text-slate-500">El precio se ajusta según el vehículo y la ruta confirmada.</p>
                                   </div>
                                   <div className="grid gap-3 sm:grid-cols-2">
                                     {([

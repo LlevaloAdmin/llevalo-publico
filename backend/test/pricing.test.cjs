@@ -24,6 +24,8 @@ test('charges the minimum for sub-kilometer trips and keeps the minimum floor', 
   assert.equal(calcularTarifa('viajes', 2), 1.5);
   assert.equal(calcularTarifa('viajes', 6), 1.68);
   assert.equal(calcularTarifa('viajes', 25), 9.5);
+  assert.equal(calcularTarifa('envios', 1), 1.7);
+  assert.equal(calcularTarifa('envios', 1, undefined, 'carro'), 2);
   assert.equal(calcularTarifa('envios', 6), 3);
 });
 

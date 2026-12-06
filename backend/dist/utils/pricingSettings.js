@@ -14,8 +14,9 @@ const asegurarTablaConfiguracion = () => {
         viajes_largo_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.28,
         tarifa_minima NUMERIC(10, 2) NOT NULL DEFAULT 1.50,
         carro_tarifa_minima NUMERIC(10, 2) DEFAULT 1.50,
-        envios_moto_tarifa_minima NUMERIC(10, 2) DEFAULT 1.50,
-        envios_carro_tarifa_minima NUMERIC(10, 2) DEFAULT 1.50,
+        envios_moto_tarifa_minima NUMERIC(10, 2) DEFAULT 1.70,
+        envios_carro_tarifa_minima NUMERIC(10, 2) DEFAULT 2.00,
+        version_minimos_envios SMALLINT NOT NULL DEFAULT 0,
         carro_por_km NUMERIC(10, 2) NOT NULL DEFAULT 0.75,
         carro_envios_por_km NUMERIC(10, 2) DEFAULT 0.75,
         carro_viajes_corto_por_km NUMERIC(10, 2) DEFAULT 0.75,
@@ -34,6 +35,8 @@ const asegurarTablaConfiguracion = () => {
         ADD COLUMN IF NOT EXISTS moneda_visualizacion VARCHAR(8) NOT NULL DEFAULT 'VES';
       ALTER TABLE configuracion_tarifas
         ADD COLUMN IF NOT EXISTS actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP;
+      ALTER TABLE configuracion_tarifas
+        ADD COLUMN IF NOT EXISTS version_minimos_envios SMALLINT NOT NULL DEFAULT 0;
       ALTER TABLE configuracion_tarifas
         ADD COLUMN IF NOT EXISTS comision_porcentaje NUMERIC(5, 2) NOT NULL DEFAULT 0
         CHECK (comision_porcentaje >= 0 AND comision_porcentaje <= 100);
@@ -78,10 +81,21 @@ const asegurarTablaConfiguracion = () => {
       ALTER TABLE configuracion_tarifas
         ALTER COLUMN carro_tarifa_minima SET DEFAULT 1.50,
         ALTER COLUMN carro_tarifa_minima SET NOT NULL,
-        ALTER COLUMN envios_moto_tarifa_minima SET DEFAULT 1.50,
+        ALTER COLUMN envios_moto_tarifa_minima SET DEFAULT 1.70,
         ALTER COLUMN envios_moto_tarifa_minima SET NOT NULL,
-        ALTER COLUMN envios_carro_tarifa_minima SET DEFAULT 1.50,
+        ALTER COLUMN envios_carro_tarifa_minima SET DEFAULT 2.00,
         ALTER COLUMN envios_carro_tarifa_minima SET NOT NULL;
+      UPDATE configuracion_tarifas
+      SET envios_moto_tarifa_minima = CASE
+            WHEN envios_moto_tarifa_minima = 1.50 THEN 1.70
+            ELSE envios_moto_tarifa_minima
+          END,
+          envios_carro_tarifa_minima = CASE
+            WHEN envios_carro_tarifa_minima = 1.50 THEN 2.00
+            ELSE envios_carro_tarifa_minima
+          END,
+          version_minimos_envios = 1
+      WHERE version_minimos_envios = 0;
       ALTER TABLE configuracion_tarifas
         ADD COLUMN IF NOT EXISTS carro_envios_por_km NUMERIC(10, 2);
       ALTER TABLE configuracion_tarifas
