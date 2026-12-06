@@ -818,6 +818,10 @@ export default function App() {
 
   const [sugerenciasOrigen, setSugerenciasOrigen] = useState<SugerenciaDireccion[]>([]);
   const [sugerenciasDestino, setSugerenciasDestino] = useState<SugerenciaDireccion[]>([]);
+  const [posicionSugerencias, setPosicionSugerencias] = useState({
+    origen: { abrirArriba: false, maxHeight: 0 },
+    destino: { abrirArriba: false, maxHeight: 0 }
+  });
   const [buscandoDireccion, setBuscandoDireccion] = useState({ origen: false, destino: false });
   const [errorGeocoding, setErrorGeocoding] = useState('');
   const [errorRuta, setErrorRuta] = useState('');
@@ -1331,6 +1335,24 @@ export default function App() {
 
   const activarSeleccionMapa = (tipo: 'origen' | 'destino') => {
     setModoSeleccionMapa(actual => actual === tipo ? null : tipo);
+  };
+
+  const ajustarPosicionSugerencias = (tipo: 'origen' | 'destino', input: HTMLInputElement) => {
+    const rect = input.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const viewportHeight = viewport?.height ?? window.innerHeight;
+    const fontSize = Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
+    const altoMaximo = Math.min(fontSize * 9.125, viewportHeight * 0.35);
+    const espacioArriba = Math.max(0, rect.top - viewportTop - 8);
+    const espacioAbajo = Math.max(0, viewportTop + viewportHeight - rect.bottom - 8);
+    const abrirArriba = espacioAbajo < altoMaximo && espacioArriba > espacioAbajo;
+    const espacioDisponible = abrirArriba ? espacioArriba : espacioAbajo;
+
+    setPosicionSugerencias(actual => ({
+      ...actual,
+      [tipo]: { abrirArriba, maxHeight: Math.min(altoMaximo, espacioDisponible) }
+    }));
   };
 
   const fijarCoordenadasDireccion = async (lat: number, lng: number, tipo: 'origen' | 'destino') => {
@@ -4761,14 +4783,14 @@ export default function App() {
                       <label className={`text-xs font-bold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>{serviceType === 'viajes' ? 'Punto de partida' : 'Origen (Retirada)'}</label>
                       <div className="relative mt-1">
                         <div className="address-controls grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2">
-                        <input type="text" value={origenInput} onChange={event => buscarDireccionGeocoding(event.target.value, 'origen')} onKeyDown={event => manejarEnterEnDireccion(event, 'origen')} placeholder="Dirección, negocio, coordenadas o enlace de Maps" className={`min-w-0 border rounded-xl px-3 py-2 text-xs ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-200'}`} />
+                        <input type="text" value={origenInput} onFocus={event => ajustarPosicionSugerencias('origen', event.currentTarget)} onChange={event => { ajustarPosicionSugerencias('origen', event.currentTarget); buscarDireccionGeocoding(event.target.value, 'origen'); }} onKeyDown={event => manejarEnterEnDireccion(event, 'origen')} placeholder="Dirección, negocio, coordenadas o enlace de Maps" className={`min-w-0 border rounded-xl px-3 py-2 text-xs ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-200'}`} />
                         <button type="button" onClick={() => obtenerUbicacionActual('origen')} disabled={ubicacionCargando} aria-label="Usar mi ubicación como origen" title="Usar mi ubicación como origen" className="px-3 py-2 rounded-xl border text-xs font-bold text-[#FF5722] border-orange-200 bg-orange-50 disabled:opacity-50">
                           <Navigation size={15} />
                         </button>
                         <button type="button" aria-pressed={modoSeleccionMapa === 'origen'} onClick={() => activarSeleccionMapa('origen')} className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${modoSeleccionMapa === 'origen' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-600 border-emerald-200'}`}>Mapa</button>
                         </div>
                       {sugerenciasOrigen.length > 0 && (
-                          <div role="listbox" aria-label="Direcciones de origen" className={`absolute left-0 right-0 top-full z-30 mt-1 max-h-[min(9.125rem,35dvh)] w-full max-w-full touch-pan-y overflow-y-auto overscroll-contain rounded-xl border shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100'}`}>
+                          <div role="listbox" aria-label="Direcciones de origen" style={{ maxHeight: posicionSugerencias.origen.maxHeight }} className={`absolute left-0 right-0 ${posicionSugerencias.origen.abrirArriba ? 'bottom-full mb-1' : 'top-full mt-1'} z-30 max-h-[min(9.125rem,35dvh)] w-full max-w-full touch-pan-y overflow-y-auto overscroll-contain rounded-xl border shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100'}`}>
                           {sugerenciasOrigen.map((s, idx) => (
                               <button type="button" role="option" aria-selected="false" title={s.display_name} key={`${s.display_name}-${idx}`} onClick={() => seleccionarSugerencia(s, 'origen')} className={`flex h-10.5 w-full shrink-0 items-center gap-2 overflow-hidden border-b px-2 text-left text-xs last:border-0 ${darkMode ? 'hover:bg-slate-800 border-slate-800 text-slate-200' : 'hover:bg-orange-50 border-orange-50 text-slate-700'}`}>
                                 <span className="min-w-0 flex-1 truncate whitespace-nowrap">{s.display_name}</span>
@@ -4785,14 +4807,14 @@ export default function App() {
                       <label className={`text-xs font-bold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>{serviceType === 'viajes' ? 'Destino del viaje' : 'Destino (Entrega)'}</label>
                       <div className="relative mt-1">
                         <div className="address-controls grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2">
-                        <input type="text" value={destinoInput} onChange={event => buscarDireccionGeocoding(event.target.value, 'destino')} onKeyDown={event => manejarEnterEnDireccion(event, 'destino')} placeholder="Dirección, negocio, coordenadas o enlace de Maps" className={`min-w-0 border rounded-xl px-3 py-2 text-xs ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-200'}`} />
+                        <input type="text" value={destinoInput} onFocus={event => ajustarPosicionSugerencias('destino', event.currentTarget)} onChange={event => { ajustarPosicionSugerencias('destino', event.currentTarget); buscarDireccionGeocoding(event.target.value, 'destino'); }} onKeyDown={event => manejarEnterEnDireccion(event, 'destino')} placeholder="Dirección, negocio, coordenadas o enlace de Maps" className={`min-w-0 border rounded-xl px-3 py-2 text-xs ${darkMode ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-200'}`} />
                         <button type="button" onClick={() => obtenerUbicacionActual('destino')} disabled={ubicacionCargando} aria-label="Usar mi ubicación como destino" title="Usar mi ubicación como destino" className="px-3 py-2 rounded-xl border text-xs font-bold text-[#FF5722] border-orange-200 bg-orange-50 disabled:opacity-50">
                           <Navigation size={15} />
                         </button>
                         <button type="button" aria-pressed={modoSeleccionMapa === 'destino'} onClick={() => activarSeleccionMapa('destino')} className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${modoSeleccionMapa === 'destino' ? 'bg-red-600 text-white' : 'bg-red-50 text-red-600 border-red-200'}`}>Mapa</button>
                         </div>
                       {sugerenciasDestino.length > 0 && (
-                          <div role="listbox" aria-label="Direcciones de destino" className={`absolute left-0 right-0 top-full z-30 mt-1 max-h-[min(9.125rem,35dvh)] w-full max-w-full touch-pan-y overflow-y-auto overscroll-contain rounded-xl border shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100'}`}>
+                          <div role="listbox" aria-label="Direcciones de destino" style={{ maxHeight: posicionSugerencias.destino.maxHeight }} className={`absolute left-0 right-0 ${posicionSugerencias.destino.abrirArriba ? 'bottom-full mb-1' : 'top-full mt-1'} z-30 max-h-[min(9.125rem,35dvh)] w-full max-w-full touch-pan-y overflow-y-auto overscroll-contain rounded-xl border shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100'}`}>
                           {sugerenciasDestino.map((s, idx) => (
                               <button type="button" role="option" aria-selected="false" title={s.display_name} key={`${s.display_name}-${idx}`} onClick={() => seleccionarSugerencia(s, 'destino')} className={`flex h-10.5 w-full shrink-0 items-center gap-2 overflow-hidden border-b px-2 text-left text-xs last:border-0 ${darkMode ? 'hover:bg-slate-800 border-slate-800 text-slate-200' : 'hover:bg-orange-50 border-orange-50 text-slate-700'}`}>
                                 <span className="min-w-0 flex-1 truncate whitespace-nowrap">{s.display_name}</span>
@@ -4821,7 +4843,6 @@ export default function App() {
                         <div>
                           <p>Vehículo: <strong>{tipoVehiculoSolicitud === 'carro' ? 'Carro' : 'Moto'}</strong></p>
                           <p>Distancia: <strong>{distanciaKm} km</strong></p>
-                          <p>Tiempo: <strong>~{tiempoEstimadoMin} min</strong></p>
                           <p className="text-[10px] text-slate-500">${costoPorKm.toFixed(2)}/km · mínimo ${tarifaMinima.toFixed(2)}</p>
                         </div>
                         <div className="text-right">
@@ -4841,6 +4862,12 @@ export default function App() {
                               <h2 id="solicitud-title" className="mt-1 text-lg font-black md:text-2xl">
                                 {pasoSolicitud === 'tipo' ? '¿Qué necesitas hoy?' : pasoSolicitud === 'ruta' ? 'Indica la ruta' : pasoSolicitud === 'vehiculo' ? 'Elige el vehículo' : 'Confirma tu pago'}
                               </h2>
+                              {pasoSolicitud !== 'tipo' && (
+                                <span className={`mt-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold ${darkMode ? 'bg-slate-800 text-slate-200' : 'bg-orange-50 text-[#D84315]'}`}>
+                                  {serviceType === 'viajes' ? <CarFront size={12} /> : <Package size={12} />}
+                                  {serviceType === 'viajes' ? 'Servicio: Viaje' : 'Servicio: Envío'}
+                                </span>
+                              )}
                             </div>
                             <button type="button" aria-label="Volver al inicio" onClick={() => { setPasoSolicitud(null); navegarA('home'); }} className={`rounded-2xl border p-2.5 ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}>
                               <ArrowLeft size={18} />
@@ -4929,7 +4956,7 @@ export default function App() {
                                     {serviceType === 'viajes' ? 'Punto de partida' : 'Origen'}
                                   </label>
                                   <div className="mt-1 flex gap-2">
-                                    <input id="solicitud-origen" type="text" value={origenInput} onChange={event => buscarDireccionGeocoding(event.target.value, 'origen')} onKeyDown={event => manejarEnterEnDireccion(event, 'origen')} placeholder="Dirección, negocio, coordenadas o enlace de Maps" className={`min-w-0 flex-1 rounded-2xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50 text-slate-900'}`} />
+                                    <input id="solicitud-origen" type="text" value={origenInput} onFocus={event => ajustarPosicionSugerencias('origen', event.currentTarget)} onChange={event => { ajustarPosicionSugerencias('origen', event.currentTarget); buscarDireccionGeocoding(event.target.value, 'origen'); }} onKeyDown={event => manejarEnterEnDireccion(event, 'origen')} placeholder="Dirección, negocio, coordenadas o enlace de Maps" className={`min-w-0 flex-1 rounded-2xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50 text-slate-900'}`} />
                                     <button type="button" onClick={() => obtenerUbicacionActual('origen')} disabled={ubicacionCargando} aria-label="Usar mi ubicación como origen" title="Usar mi ubicación como origen" className="inline-flex shrink-0 items-center justify-center rounded-2xl border border-orange-200 bg-orange-50 px-3 text-[#FF5722] disabled:opacity-50 dark:border-orange-900 dark:bg-orange-950/30">
                                       <Navigation size={17} className={ubicacionCargando && objetivoUbicacion === 'origen' ? 'animate-pulse' : ''} />
                                     </button>
@@ -4938,7 +4965,7 @@ export default function App() {
                                     </button>
                                   </div>
                                   {sugerenciasOrigen.length > 0 && (
-                                    <div role="listbox" aria-label="Direcciones de origen" className={`absolute left-0 right-0 top-full z-40 mt-1 max-h-[min(9.125rem,35dvh)] touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border shadow-lg ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-orange-100 bg-white'}`}>
+                                    <div role="listbox" aria-label="Direcciones de origen" style={{ maxHeight: posicionSugerencias.origen.maxHeight }} className={`absolute left-0 right-0 ${posicionSugerencias.origen.abrirArriba ? 'bottom-full mb-1' : 'top-full mt-1'} z-40 max-h-[min(9.125rem,35dvh)] touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border shadow-lg ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-orange-100 bg-white'}`}>
                                       {sugerenciasOrigen.map((sugerencia, indice) => (
                                         <button type="button" role="option" aria-selected="false" title={sugerencia.display_name} key={`${sugerencia.display_name}-${indice}`} onClick={() => seleccionarSugerencia(sugerencia, 'origen')} className={`flex h-10.5 w-full shrink-0 items-center overflow-hidden border-b px-2 text-left text-xs last:border-0 ${darkMode ? 'border-slate-800 text-slate-200 hover:bg-slate-800' : 'border-orange-50 text-slate-700 hover:bg-orange-50'}`}>
                                           <span className="block min-w-0 flex-1 truncate whitespace-nowrap">{sugerencia.display_name}</span>
@@ -4952,7 +4979,7 @@ export default function App() {
                                     {serviceType === 'viajes' ? 'Destino del viaje' : 'Destino'}
                                   </label>
                                   <div className="mt-1 flex gap-2">
-                                    <input id="solicitud-destino" type="text" value={destinoInput} onChange={event => buscarDireccionGeocoding(event.target.value, 'destino')} onKeyDown={event => manejarEnterEnDireccion(event, 'destino')} placeholder="Dirección, negocio, coordenadas o enlace de Maps" className={`min-w-0 flex-1 rounded-2xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50 text-slate-900'}`} />
+                                    <input id="solicitud-destino" type="text" value={destinoInput} onFocus={event => ajustarPosicionSugerencias('destino', event.currentTarget)} onChange={event => { ajustarPosicionSugerencias('destino', event.currentTarget); buscarDireccionGeocoding(event.target.value, 'destino'); }} onKeyDown={event => manejarEnterEnDireccion(event, 'destino')} placeholder="Dirección, negocio, coordenadas o enlace de Maps" className={`min-w-0 flex-1 rounded-2xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50 text-slate-900'}`} />
                                     <button type="button" onClick={() => obtenerUbicacionActual('destino')} disabled={ubicacionCargando} aria-label="Usar mi ubicación como destino" title="Usar mi ubicación como destino" className="inline-flex shrink-0 items-center justify-center rounded-2xl border border-orange-200 bg-orange-50 px-3 text-[#FF5722] disabled:opacity-50 dark:border-orange-900 dark:bg-orange-950/30">
                                       <Navigation size={17} className={ubicacionCargando && objetivoUbicacion === 'destino' ? 'animate-pulse' : ''} />
                                     </button>
@@ -4961,7 +4988,7 @@ export default function App() {
                                     </button>
                                   </div>
                                   {sugerenciasDestino.length > 0 && (
-                                    <div role="listbox" aria-label="Direcciones de destino" className={`absolute left-0 right-0 top-full z-40 mt-1 max-h-[min(9.125rem,35dvh)] touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border shadow-lg ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-orange-100 bg-white'}`}>
+                                    <div role="listbox" aria-label="Direcciones de destino" style={{ maxHeight: posicionSugerencias.destino.maxHeight }} className={`absolute left-0 right-0 ${posicionSugerencias.destino.abrirArriba ? 'bottom-full mb-1' : 'top-full mt-1'} z-40 max-h-[min(9.125rem,35dvh)] touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border shadow-lg ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-orange-100 bg-white'}`}>
                                       {sugerenciasDestino.map((sugerencia, indice) => (
                                         <button type="button" role="option" aria-selected="false" title={sugerencia.display_name} key={`${sugerencia.display_name}-${indice}`} onClick={() => seleccionarSugerencia(sugerencia, 'destino')} className={`flex h-10.5 w-full shrink-0 items-center overflow-hidden border-b px-2 text-left text-xs last:border-0 ${darkMode ? 'border-slate-800 text-slate-200 hover:bg-slate-800' : 'border-orange-50 text-slate-700 hover:bg-orange-50'}`}>
                                           <span className="block min-w-0 flex-1 truncate whitespace-nowrap">{sugerencia.display_name}</span>
@@ -4980,7 +5007,7 @@ export default function App() {
 
                               <div className="flex items-center justify-between gap-2">
                                 <button type="button" onClick={() => setPasoSolicitud('tipo')} className={`shrink-0 rounded-2xl border px-3 py-2.5 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}><ArrowLeft size={15} className="mr-1 inline" /> Atrás</button>
-                                <span className="min-w-0 text-center text-[10px] font-semibold text-slate-500">{rutaCompletaLista ? `${distanciaKm} km · ~${tiempoEstimadoMin} min` : modoSeleccionMapa === 'origen' ? 'Toca el mapa para elegir el origen' : modoSeleccionMapa === 'destino' ? 'Toca el mapa para elegir el destino' : ''}</span>
+                                <span className="min-w-0 text-center text-[10px] font-semibold text-slate-500">{rutaCompletaLista ? `${distanciaKm} km` : modoSeleccionMapa === 'origen' ? 'Toca el mapa para elegir el origen' : modoSeleccionMapa === 'destino' ? 'Toca el mapa para elegir el destino' : ''}</span>
                                 <button type="button" disabled={!rutaCompletaLista || esperandoNombreDireccion || distanciaKm <= 0 || tiempoEstimadoMin <= 0} onClick={() => setPasoSolicitud('vehiculo')} className="shrink-0 rounded-2xl bg-[#FF5722] px-3 py-2.5 text-xs font-black text-white shadow-md disabled:cursor-not-allowed disabled:opacity-50">Confirmar ubicaciones <ArrowRight size={15} className="ml-1 inline" /></button>
                               </div>
                             </div>
@@ -5091,7 +5118,7 @@ export default function App() {
                                 )}
 
                                 <div className={`grid grid-cols-2 gap-3 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
-                                  <div><p className="text-[10px] font-bold text-slate-500">Ruta y vehículo</p><p className="mt-1 text-sm font-black">{tipoVehiculoSolicitud === 'carro' ? 'Carro' : 'Moto'} · {distanciaKm} km · ~{tiempoEstimadoMin} min</p></div>
+                                  <div><p className="text-[10px] font-bold text-slate-500">Ruta y vehículo</p><p className="mt-1 text-sm font-black">{tipoVehiculoSolicitud === 'carro' ? 'Carro' : 'Moto'} · {distanciaKm} km</p></div>
                                   <div className="text-right"><p className="text-[10px] font-bold text-slate-500">Total</p><p className="mt-1 text-sm font-black text-[#FF5722]">${totalConCampanaUsd.toFixed(2)} USD</p><p className="text-xs font-bold">{totalConCampanaBs || (totalConCampanaUsd === 0 ? '$0.00' : 'Tasa BCV no disponible')}</p>{descuentoCampanaEstimado > 0 && <p className="text-[10px] text-slate-500">Antes ${tarifaUsd.toFixed(2)} · ahorro ${descuentoCampanaEstimado.toFixed(2)}</p>}</div>
                                 </div>
 
