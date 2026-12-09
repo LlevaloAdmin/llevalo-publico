@@ -128,7 +128,7 @@ export function CompanyAdvertisingPanel({ apiBaseUrl, darkMode, authenticatedReq
       {message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">{message}</p>}
       <form onSubmit={event => void submitAdvertisement(event)} className={`grid gap-3 rounded-2xl border p-3 sm:grid-cols-2 ${darkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-100 bg-slate-50'}`}>
         <label className="text-[11px] font-bold">Nombre del anuncio<input required maxLength={100} value={title} onChange={event => setTitle(event.target.value)} className={inputStyle} /></label>
-        <label className="text-[11px] font-bold">Enlace al abrir<input required type="url" pattern="https://.*" value={destination} onChange={event => setDestination(event.target.value)} placeholder="https://..." className={inputStyle} /></label>
+        <label className="text-[11px] font-bold">Enlace al abrir (opcional)<input type="url" pattern="https://.*" value={destination} onChange={event => setDestination(event.target.value)} placeholder="Déjalo vacío para que no tenga enlace" className={inputStyle} /></label>
         <label className="text-[11px] font-bold">Formato
           <select value={format} onChange={event => setFormat(event.target.value as AdvertisementFormat)} className={inputStyle}>
             <option value="banner">Banner (16:5)</option><option value="card">Rectangular (4:3)</option><option value="square">Cuadrado (1:1)</option>

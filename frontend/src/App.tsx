@@ -159,6 +159,8 @@ interface Postulacion {
   placa?: string;
   vehiculo_foto?: string;
   calificacion: number;
+  pasajeros_max?: number | null;
+  peso_maximo_kg?: number | null;
   estado: 'pendiente' | 'aceptado' | 'rechazado';
 }
 
@@ -168,12 +170,19 @@ interface PerfilPublico {
   rol: 'cliente' | 'repartidor';
   foto: string;
   vehiculo: string;
+  tipo_vehiculo: 'moto' | 'carro';
+  pasajeros_max: number | null;
+  peso_maximo_kg: number | null;
+  servicios_completados: number;
+  pedido_id: number;
   promedio: number;
   cantidad: number;
+  total_resenas: number;
   rango: string;
   resenas: Array<{
     id: number;
     estrellas: number;
+    comentario: string;
     tipo_servicio: string;
     creado_en: string;
   }>;
@@ -191,6 +200,7 @@ interface ResumenCalificaciones {
     contraparte_foto?: string;
     contraparte_vehiculo?: string;
     mis_estrellas: number;
+    mi_comentario: string;
   }>;
 }
 
@@ -361,6 +371,9 @@ interface UsuarioSesion {
   tipo_vehiculo?: 'moto' | 'carro';
   placa?: string;
   vehiculo_foto?: string;
+  pasajeros_max_carro?: number | null;
+  peso_maximo_moto_kg?: number | null;
+  peso_maximo_carro_kg?: number | null;
   calificacion?: number;
   rol: 'cliente' | 'repartidor';
   es_admin?: boolean;
@@ -424,6 +437,36 @@ interface RecargaBilleteraAdmin {
   referencia: string;
   creado_en: string;
   saldo_actual_usd: string;
+}
+
+interface UsuarioAdmin {
+  id: number;
+  nombre: string;
+  email: string;
+  rol: 'cliente' | 'repartidor';
+  es_admin: boolean;
+  es_empresa: boolean;
+  nombre_empresa: string | null;
+  saldo_usd: number;
+  promedio: number;
+  cantidad_resenas: number;
+  servicios_completados: number;
+  rango: string;
+}
+
+interface ResenaAdmin {
+  id: number;
+  estrellas: number;
+  comentario: string;
+  creado_en: string;
+  tipo_servicio: string;
+  evaluador_nombre: string;
+}
+
+interface PaginaResenasAdmin {
+  resenas: ResenaAdmin[];
+  total: number;
+  offset: number;
 }
 
 interface ConfiguracionPago {
@@ -614,19 +657,28 @@ const formatoMoneda = (monto: number) =>
 const aparienciaRango = (rango: string) => {
   switch (rango) {
     case 'Diamante':
-      return { Icono: Gem, clases: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300' };
+      return { Icono: Gem, clases: 'border-cyan-300 bg-gradient-to-br from-cyan-400 via-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/25' };
     case 'Platino':
-      return { Icono: Crown, clases: 'border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300' };
+      return { Icono: Crown, clases: 'border-fuchsia-300 bg-gradient-to-br from-fuchsia-400 via-violet-500 to-purple-700 text-white shadow-md shadow-violet-500/25' };
     case 'Oro':
-      return { Icono: Trophy, clases: 'border-yellow-200 bg-yellow-50 text-yellow-700 dark:border-yellow-900 dark:bg-yellow-950/40 dark:text-yellow-300' };
+      return { Icono: Trophy, clases: 'border-amber-300 bg-gradient-to-br from-yellow-300 via-amber-400 to-orange-500 text-white shadow-md shadow-amber-500/25' };
     case 'Plata':
-      return { Icono: Award, clases: 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200' };
+      return { Icono: Award, clases: 'border-slate-300 bg-gradient-to-br from-slate-300 via-slate-400 to-slate-600 text-white shadow-md shadow-slate-500/25' };
     case 'Bronce':
-      return { Icono: Medal, clases: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300' };
+      return { Icono: Medal, clases: 'border-orange-300 bg-gradient-to-br from-orange-400 via-amber-600 to-rose-700 text-white shadow-md shadow-orange-500/25' };
     default:
-      return { Icono: Sparkles, clases: 'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300' };
+      return { Icono: Sparkles, clases: 'border-violet-300 bg-gradient-to-br from-violet-400 via-indigo-500 to-blue-700 text-white shadow-md shadow-indigo-500/25' };
   }
 };
+
+const rangosReputacion = [
+  { nombre: 'Nuevo', criterio: 'Aún no tienes calificaciones.' },
+  { nombre: 'Bronce', criterio: 'Promedio menor de 3.00 estrellas.' },
+  { nombre: 'Plata', criterio: 'Promedio de 3.00 a 3.99 estrellas.' },
+  { nombre: 'Oro', criterio: 'Promedio de 4.00 a 4.49 estrellas.' },
+  { nombre: 'Platino', criterio: 'Promedio de 4.50 a 4.79 estrellas.' },
+  { nombre: 'Diamante', criterio: 'Promedio de 4.80 a 5.00 estrellas.' }
+] as const;
 
 const crearParametrosBusquedaAdmin = (
   modo: ModoBusquedaAdmin,
@@ -676,7 +728,8 @@ function AdminAccordion({ title, darkMode, badge, defaultOpen = true, children }
 
 export default function App() {
   type Tab = 'home' | 'cliente' | 'repartidor' | 'perfil' | 'empresa' | 'auth' | 'admin';
-  type SeccionAdmin = 'actividad' | 'solicitudes' | 'pedidos' | 'pagos' | 'tarifas' | 'archivos' | 'publicidad' | 'empresas' | 'campanas';
+  type SeccionAdmin = 'actividad' | 'solicitudes' | 'pedidos' | 'pagos' | 'tarifas' | 'archivos' | 'publicidad' | 'empresas' | 'campanas' | 'usuarios';
+  type GrupoUsuariosAdmin = 'repartidores' | 'clientes' | 'admins';
   type PreferenciaTema = 'system' | 'light' | 'dark';
   const accionCorreoInicial: AccionCorreo | null = (() => {
     if (typeof window === 'undefined') return null;
@@ -803,6 +856,15 @@ export default function App() {
   const [tipoVehiculoSolicitado, setTipoVehiculoSolicitado] = useState<'moto' | 'carro'>(() => usuario?.tipo_vehiculo || 'moto');
   const [solicitudCambioVehiculo, setSolicitudCambioVehiculo] = useState<SolicitudCambioVehiculo | null>(null);
   const [placaVehiculo, setPlacaVehiculo] = useState(() => usuario?.placa || '');
+  const [pasajerosMaxCarro, setPasajerosMaxCarro] = useState(() =>
+    usuario?.pasajeros_max_carro == null ? '' : String(usuario.pasajeros_max_carro)
+  );
+  const [pesoMaximoMotoKg, setPesoMaximoMotoKg] = useState(() =>
+    usuario?.peso_maximo_moto_kg == null ? '' : String(usuario.peso_maximo_moto_kg)
+  );
+  const [pesoMaximoCarroKg, setPesoMaximoCarroKg] = useState(() =>
+    usuario?.peso_maximo_carro_kg == null ? '' : String(usuario.peso_maximo_carro_kg)
+  );
   const [enviandoCambioVehiculo, setEnviandoCambioVehiculo] = useState(false);
   const [password, setPassword] = useState('');
   const [mostrarPassword, setMostrarPassword] = useState(false);
@@ -824,6 +886,9 @@ export default function App() {
           vehiculo: string | null;
           placa: string | null;
           vehiculo_foto: string | null;
+          pasajeros_max_carro: number | null;
+          peso_maximo_moto_kg: number | null;
+          peso_maximo_carro_kg: number | null;
           solicitud: SolicitudCambioVehiculo | null;
         } = await response.json();
         if (!vigente) return;
@@ -834,12 +899,18 @@ export default function App() {
           tipo_vehiculo: data.tipo_vehiculo,
           vehiculo: data.vehiculo || '',
           placa: data.placa || '',
-          vehiculo_foto: data.vehiculo_foto || ''
+          vehiculo_foto: data.vehiculo_foto || '',
+          pasajeros_max_carro: data.pasajeros_max_carro,
+          peso_maximo_moto_kg: data.peso_maximo_moto_kg,
+          peso_maximo_carro_kg: data.peso_maximo_carro_kg
         };
         setUsuario(actualizado);
         localStorage.setItem('llevalo_usuario', JSON.stringify(actualizado));
         setTipoVehiculo(data.vehiculo || '');
         setPlacaVehiculo(data.placa || '');
+        setPasajerosMaxCarro(data.pasajeros_max_carro == null ? '' : String(data.pasajeros_max_carro));
+        setPesoMaximoMotoKg(data.peso_maximo_moto_kg == null ? '' : String(data.peso_maximo_moto_kg));
+        setPesoMaximoCarroKg(data.peso_maximo_carro_kg == null ? '' : String(data.peso_maximo_carro_kg));
         setTipoVehiculoSolicitado(data.solicitud?.estado === 'pendiente'
           ? data.solicitud.tipo_vehiculo_solicitado
           : data.tipo_vehiculo);
@@ -1021,6 +1092,13 @@ export default function App() {
 
   const [pedidosReales, setPedidosReales] = useState<PedidoReal[]>([]);
   const [pedidoFinalizadoAnimacion, setPedidoFinalizadoAnimacion] = useState<PedidoReal | null>(null);
+  const [resenaFinalizacion, setResenaFinalizacion] = useState<{
+    pedidoId: number;
+    estrellas: number;
+    comentario: string;
+    error: string;
+    enviada: boolean;
+  }>({ pedidoId: 0, estrellas: 0, comentario: '', error: '', enviada: false });
   const estadosAnterioresPedidosRef = useRef(new Map<number, PedidoReal['estado']>());
   const [historialTrabajosRepartidor, setHistorialTrabajosRepartidor] = useState<PedidoHistorialRepartidor[]>([]);
   const [cursorHistorialRepartidor, setCursorHistorialRepartidor] = useState<string | null>(null);
@@ -1036,7 +1114,9 @@ export default function App() {
   const [cargandoHistorialCalificaciones, setCargandoHistorialCalificaciones] = useState(false);
   const [perfilPublico, setPerfilPublico] = useState<PerfilPublico | null>(null);
   const [perfilPublicoCargando, setPerfilPublicoCargando] = useState(false);
+  const [perfilPublicoCargandoResenas, setPerfilPublicoCargandoResenas] = useState(false);
   const [errorPerfilPublico, setErrorPerfilPublico] = useState('');
+  const [rangoModalAbierto, setRangoModalAbierto] = useState(false);
   const [nuevoMensajeTexto, setNuevoMensajeTexto] = useState('');
   const [urlsAdjuntosChat, setUrlsAdjuntosChat] = useState<Record<number, string>>({});
   const [grabandoAudio, setGrabandoAudio] = useState(false);
@@ -1059,6 +1139,17 @@ export default function App() {
   const [enviandoRecarga, setEnviandoRecarga] = useState(false);
   const [errorBilletera, setErrorBilletera] = useState('');
   const [recargasBilleteraAdmin, setRecargasBilleteraAdmin] = useState<RecargaBilleteraAdmin[]>([]);
+  const [usuariosAdmin, setUsuariosAdmin] = useState<UsuarioAdmin[]>([]);
+  const [grupoUsuariosAdmin, setGrupoUsuariosAdmin] = useState<GrupoUsuariosAdmin>('repartidores');
+  const [usuariosAdminAbiertos, setUsuariosAdminAbiertos] = useState<number[]>([]);
+  const [resenasUsuariosAdmin, setResenasUsuariosAdmin] = useState<Record<number, PaginaResenasAdmin>>({});
+  const [cargandoResenasUsuarioAdmin, setCargandoResenasUsuarioAdmin] = useState<number | null>(null);
+  const [errorResenasUsuarioAdmin, setErrorResenasUsuarioAdmin] = useState('');
+  const [errorResenasUsuarioAdminId, setErrorResenasUsuarioAdminId] = useState<number | null>(null);
+  const [repartidorAcreditarAdmin, setRepartidorAcreditarAdmin] = useState('');
+  const [montoAcreditarAdmin, setMontoAcreditarAdmin] = useState('');
+  const [motivoAcreditarAdmin, setMotivoAcreditarAdmin] = useState('');
+  const [acreditandoSaldoAdmin, setAcreditandoSaldoAdmin] = useState(false);
   const [limiteDeudaAdmin, setLimiteDeudaAdmin] = useState(5);
   const [pagosPendientesAdmin, setPagosPendientesAdmin] = useState<PedidoReal[]>([]);
   const [postulacionesAdmin, setPostulacionesAdmin] = useState<PostulacionRepartidorAdmin[]>([]);
@@ -1373,9 +1464,15 @@ export default function App() {
 
   useEffect(() => {
     if (!pedidoFinalizadoAnimacion) return;
+    const resenaEnviada = resenaFinalizacion.pedidoId === pedidoFinalizadoAnimacion.id
+      && resenaFinalizacion.enviada;
+    if (usuario?.rol === 'cliente'
+      && pedidoFinalizadoAnimacion.cliente_id === usuario.id
+      && pedidoFinalizadoAnimacion.repartidor_id
+      && !resenaEnviada) return;
     const timer = window.setTimeout(() => setPedidoFinalizadoAnimacion(null), 7000);
     return () => window.clearTimeout(timer);
-  }, [pedidoFinalizadoAnimacion]);
+  }, [pedidoFinalizadoAnimacion, resenaFinalizacion, usuario?.id, usuario?.rol]);
 
   useEffect(() => {
     if (!usuarioId) return;
@@ -2024,7 +2121,7 @@ export default function App() {
     setCargandoAdmin(true);
     setErrorAdmin('');
     try {
-      const [pagosResponse, configResponse, historialResponse, tarifasResponse, postulacionesResponse, archivosChatResponse, cambiosVehiculoResponse, billeteraResponse] = await Promise.all([
+      const [pagosResponse, configResponse, historialResponse, tarifasResponse, postulacionesResponse, archivosChatResponse, cambiosVehiculoResponse, billeteraResponse, usuariosResponse] = await Promise.all([
         authenticatedFetch(`${API_URL}/api/pagos/admin/pendientes`),
         authenticatedFetch(`${API_URL}/api/pagos/config`),
         authenticatedFetch(`${API_URL}/api/pagos/admin/historial`),
@@ -2032,7 +2129,8 @@ export default function App() {
         authenticatedFetch(`${API_URL}/api/auth/admin/driver-applications`),
         authenticatedFetch(`${API_URL}/api/pedidos/admin/chat-archives`),
         authenticatedFetch(`${API_URL}/api/auth/admin/vehicle-change-requests`),
-        authenticatedFetch(`${API_URL}/api/billetera/admin`)
+        authenticatedFetch(`${API_URL}/api/billetera/admin`),
+        authenticatedFetch(`${API_URL}/api/reviews/admin/users`)
       ]);
       if (!pagosResponse.ok) throw new Error(await mensajeErrorApi(pagosResponse, 'No se pudieron cargar los pagos pendientes'));
       if (!configResponse.ok) throw new Error(await mensajeErrorApi(configResponse, 'No se pudo cargar la configuración de pago'));
@@ -2042,6 +2140,7 @@ export default function App() {
       if (!archivosChatResponse.ok) throw new Error(await mensajeErrorApi(archivosChatResponse, 'No se pudieron cargar los archivos de chat'));
       if (!cambiosVehiculoResponse.ok) throw new Error(await mensajeErrorApi(cambiosVehiculoResponse, 'No se pudieron cargar los cambios de vehículo'));
       if (!billeteraResponse.ok) throw new Error(await mensajeErrorApi(billeteraResponse, 'No se pudieron cargar las recargas de billetera'));
+      if (!usuariosResponse.ok) throw new Error(await mensajeErrorApi(usuariosResponse, 'No se pudo cargar el directorio de usuarios'));
       const pagosData = await pagosResponse.json();
       const configData: ConfiguracionPago = await configResponse.json();
       const historialData = await historialResponse.json();
@@ -2050,6 +2149,7 @@ export default function App() {
       const archivosChatData: { archivos: ArchivoChatAdmin[] } = await archivosChatResponse.json();
       const cambiosVehiculoData: { solicitudes: SolicitudCambioVehiculoAdmin[] } = await cambiosVehiculoResponse.json();
       const billeteraData: { limiteDeudaUsd: number; recargas: RecargaBilleteraAdmin[] } = await billeteraResponse.json();
+      const usuariosData: { usuarios: UsuarioAdmin[] } = await usuariosResponse.json();
       setPagosPendientesAdmin(Array.isArray(pagosData.pagos) ? pagosData.pagos : []);
       setPostulacionesAdmin(Array.isArray(postulacionesData) ? postulacionesData : []);
       setHistorialPagosAdmin(Array.isArray(historialData.historial) ? historialData.historial : []);
@@ -2057,6 +2157,7 @@ export default function App() {
       setSolicitudesCambioVehiculoAdmin(Array.isArray(cambiosVehiculoData.solicitudes) ? cambiosVehiculoData.solicitudes : []);
       setLimiteDeudaAdmin(billeteraData.limiteDeudaUsd);
       setRecargasBilleteraAdmin(Array.isArray(billeteraData.recargas) ? billeteraData.recargas : []);
+      setUsuariosAdmin(Array.isArray(usuariosData.usuarios) ? usuariosData.usuarios : []);
       setConfiguracionPago(configData);
       setConfigPagoAdmin(configData.pagoMovil);
       setConfigBinanceAdmin(configData.binance);
@@ -2205,6 +2306,9 @@ export default function App() {
       localStorage.setItem('llevalo_token', data.token);
       localStorage.setItem('llevalo_usuario', JSON.stringify(data.usuario));
       setUsuario(data.usuario);
+      setPasajerosMaxCarro(data.usuario.pasajeros_max_carro == null ? '' : String(data.usuario.pasajeros_max_carro));
+      setPesoMaximoMotoKg(data.usuario.peso_maximo_moto_kg == null ? '' : String(data.usuario.peso_maximo_moto_kg));
+      setPesoMaximoCarroKg(data.usuario.peso_maximo_carro_kg == null ? '' : String(data.usuario.peso_maximo_carro_kg));
       setPasoSolicitud(null);
       setMensajeAdmin('');
       navegarA('home');
@@ -2279,6 +2383,68 @@ export default function App() {
       setMensajeAdmin(accion === 'aprobar' ? 'Recarga aprobada y saldo acreditado.' : 'Recarga rechazada.');
     } catch (error) {
       setErrorAdmin(error instanceof Error ? error.message : 'No se pudo revisar la recarga.');
+    }
+  };
+
+  const cargarResenasUsuarioAdmin = async (usuarioId: number, offset = 0) => {
+    setCargandoResenasUsuarioAdmin(usuarioId);
+    setErrorResenasUsuarioAdmin('');
+    setErrorResenasUsuarioAdminId(null);
+    try {
+      const response = await authenticatedFetch(
+        `${API_URL}/api/reviews/admin/users/${usuarioId}/reviews?offset=${offset}`
+      );
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudieron cargar las reseñas'));
+      const pagina = await response.json() as PaginaResenasAdmin;
+      setErrorResenasUsuarioAdminId(null);
+      setResenasUsuariosAdmin(current => {
+        const anterior = current[usuarioId];
+        const resenas = offset === 0
+          ? pagina.resenas
+          : [...(anterior?.resenas ?? []), ...pagina.resenas];
+        return { ...current, [usuarioId]: { ...pagina, resenas } };
+      });
+    } catch (error) {
+      setErrorResenasUsuarioAdmin(error instanceof Error ? error.message : 'No se pudieron cargar las reseñas.');
+      setErrorResenasUsuarioAdminId(usuarioId);
+    } finally {
+      setCargandoResenasUsuarioAdmin(null);
+    }
+  };
+
+  const acreditarSaldoRepartidorAdmin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const repartidorId = Number(repartidorAcreditarAdmin);
+    const montoUsd = Number(montoAcreditarAdmin);
+    const repartidor = usuariosAdmin.find(user => user.id === repartidorId && user.rol === 'repartidor');
+    if (!repartidor || !Number.isFinite(montoUsd) || montoUsd < 0.01 || !motivoAcreditarAdmin.trim()) {
+      setErrorAdmin('Selecciona un repartidor e indica un monto y motivo válidos.');
+      return;
+    }
+    if (!window.confirm(`¿Acreditar $${montoUsd.toFixed(2)} USD a ${repartidor.nombre}?`)) return;
+    setAcreditandoSaldoAdmin(true);
+    setErrorAdmin('');
+    setMensajeAdmin('');
+    try {
+      const response = await authenticatedFetch(`${API_URL}/api/billetera/admin/acreditaciones`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          repartidorId,
+          montoUsd,
+          detalle: motivoAcreditarAdmin.trim()
+        })
+      });
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo acreditar el saldo'));
+      const data: { mensaje: string } = await response.json();
+      setMontoAcreditarAdmin('');
+      setMotivoAcreditarAdmin('');
+      setMensajeAdmin(data.mensaje);
+      await cargarPanelAdmin();
+    } catch (error) {
+      setErrorAdmin(error instanceof Error ? error.message : 'No se pudo acreditar el saldo.');
+    } finally {
+      setAcreditandoSaldoAdmin(false);
     }
   };
 
@@ -3158,6 +3324,9 @@ export default function App() {
     setFotoLocal(data.usuario.foto || '');
     setTipoVehiculo(data.usuario.vehiculo || 'Moto Suzuki GN 125');
     setPlacaVehiculo(data.usuario.placa || '');
+    setPasajerosMaxCarro(data.usuario.pasajeros_max_carro == null ? '' : String(data.usuario.pasajeros_max_carro));
+    setPesoMaximoMotoKg(data.usuario.peso_maximo_moto_kg == null ? '' : String(data.usuario.peso_maximo_moto_kg));
+    setPesoMaximoCarroKg(data.usuario.peso_maximo_carro_kg == null ? '' : String(data.usuario.peso_maximo_carro_kg));
     setRegistroPendiente(null);
     setAccionCorreo(null);
     historialNavegacionRef.current = [];
@@ -3379,7 +3548,10 @@ export default function App() {
           ...(usuario.rol === 'repartidor' ? {
             vehiculo: tipoVehiculo,
             placa: placaVehiculo,
-            vehiculo_foto: fotoVehiculoLocal
+            vehiculo_foto: fotoVehiculoLocal,
+            pasajeros_max_carro: pasajerosMaxCarro === '' ? null : Number(pasajerosMaxCarro),
+            peso_maximo_moto_kg: pesoMaximoMotoKg === '' ? null : Number(pesoMaximoMotoKg),
+            peso_maximo_carro_kg: pesoMaximoCarroKg === '' ? null : Number(pesoMaximoCarroKg)
           } : {})
         })
       });
@@ -3416,7 +3588,10 @@ export default function App() {
           ...(usuario.rol === 'repartidor' ? {
             vehiculo: tipoVehiculo,
             placa: placaVehiculo,
-            vehiculo_foto: fotoVehiculoLocal
+            vehiculo_foto: fotoVehiculoLocal,
+            pasajeros_max_carro: pasajerosMaxCarro === '' ? null : Number(pasajerosMaxCarro),
+            peso_maximo_moto_kg: pesoMaximoMotoKg === '' ? null : Number(pesoMaximoMotoKg),
+            peso_maximo_carro_kg: pesoMaximoCarroKg === '' ? null : Number(pesoMaximoCarroKg)
           } : {})
         })
       });
@@ -3424,6 +3599,9 @@ export default function App() {
       const data = await response.json();
       const actualizado: UsuarioSesion = data.usuario;
       setUsuario(actualizado);
+      setPasajerosMaxCarro(actualizado.pasajeros_max_carro == null ? '' : String(actualizado.pasajeros_max_carro));
+      setPesoMaximoMotoKg(actualizado.peso_maximo_moto_kg == null ? '' : String(actualizado.peso_maximo_moto_kg));
+      setPesoMaximoCarroKg(actualizado.peso_maximo_carro_kg == null ? '' : String(actualizado.peso_maximo_carro_kg));
       localStorage.setItem('llevalo_usuario', JSON.stringify(actualizado));
       setPasoSolicitud(null);
       navegarA('home');
@@ -4008,29 +4186,93 @@ export default function App() {
     }
   };
 
-  const calificarPedido = async (pedidoId: number) => {
-    const estrellas = estrellasSeleccionadas[pedidoId];
-    if (!Number.isInteger(estrellas) || estrellas < 1 || estrellas > 5) return;
+  const cargarMasResenasPerfil = async () => {
+    if (!perfilPublico || perfilPublicoCargandoResenas
+      || perfilPublico.resenas.length >= perfilPublico.total_resenas) return;
+    const perfilSolicitado = perfilPublico;
+    setPerfilPublicoCargandoResenas(true);
+      setErrorPerfilPublico('');
+    try {
+      const response = await authenticatedFetch(
+        `${API_URL}/api/reviews/profile/${perfilSolicitado.id}?pedidoId=${perfilSolicitado.pedido_id}&resenasDesde=${perfilSolicitado.resenas.length}`
+      );
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudieron cargar más reseñas'));
+      const result = await response.json() as { perfil: PerfilPublico };
+      setPerfilPublico(current => {
+        if (!current || current.id !== perfilSolicitado.id) return current;
+        const idsActuales = new Set(current.resenas.map(resena => resena.id));
+        return {
+          ...current,
+          resenas: [
+            ...current.resenas,
+            ...result.perfil.resenas.filter(resena => !idsActuales.has(resena.id))
+          ]
+        };
+      });
+    } catch (error) {
+      setErrorPerfilPublico(error instanceof Error ? error.message : 'No se pudieron cargar más reseñas.');
+    } finally {
+      setPerfilPublicoCargandoResenas(false);
+    }
+  };
+
+  const calificarPedido = async (
+    pedidoId: number,
+    estrellas = estrellasSeleccionadas[pedidoId],
+    comentario = '',
+    onError?: (message: string) => void
+  ): Promise<boolean> => {
+    if (!Number.isInteger(estrellas) || estrellas < 1 || estrellas > 5) return false;
+    const comentarioNormalizado = comentario.trim();
+    if (Array.from(comentarioNormalizado).length > 500) {
+      onError?.('El comentario puede tener hasta 500 caracteres.');
+      return false;
+    }
     setCalificandoPedidoId(pedidoId);
     try {
       const response = await authenticatedFetch(`${API_URL}/api/reviews`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pedidoId, estrellas })
+        body: JSON.stringify({ pedidoId, estrellas, comentario: comentarioNormalizado })
       });
       if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo enviar la calificación'));
       setResumenCalificaciones(current => current
         ? {
           ...current,
           pedidos: current.pedidos.map(pedido => pedido.pedido_id === pedidoId
-            ? { ...pedido, mis_estrellas: estrellas }
+            ? { ...pedido, mis_estrellas: estrellas, mi_comentario: comentarioNormalizado }
             : pedido)
         }
         : current);
+      return true;
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'No se pudo enviar la calificación.');
+      const message = error instanceof Error ? error.message : 'No se pudo enviar la calificación.';
+      if (onError) onError(message);
+      else alert(message);
+      return false;
     } finally {
       setCalificandoPedidoId(null);
+    }
+  };
+
+  const enviarResenaFinalizacion = async () => {
+    const pedido = pedidoFinalizadoAnimacion;
+    if (!pedido || !pedido.repartidor_id) return;
+    const formulario = resenaFinalizacion.pedidoId === pedido.id
+      ? resenaFinalizacion
+      : { pedidoId: pedido.id, estrellas: 0, comentario: '', error: '', enviada: false };
+    if (formulario.estrellas < 1 || formulario.estrellas > 5) {
+      setResenaFinalizacion({ ...formulario, error: 'Selecciona una calificación de 1 a 5 estrellas.' });
+      return;
+    }
+    const enviada = await calificarPedido(
+      pedido.id,
+      formulario.estrellas,
+      formulario.comentario,
+      message => setResenaFinalizacion(current => ({ ...current, error: message }))
+    );
+    if (enviada) {
+      setResenaFinalizacion(current => ({ ...current, pedidoId: pedido.id, error: '', enviada: true }));
     }
   };
 
@@ -5941,12 +6183,23 @@ export default function App() {
                           const rango = aparienciaRango(resumenCalificaciones.perfil.rango);
                           const IconoRango = rango.Icono;
                           return (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-white/30 bg-white/15 px-2 py-1 text-[10px]">
-                              <IconoRango size={13} />
+                            <button
+                              type="button"
+                              onClick={() => setRangoModalAbierto(true)}
+                              aria-label={`Ver los rangos de reputación. Tu rango actual es ${resumenCalificaciones.perfil.rango}`}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-black transition hover:scale-105 ${rango.clases}`}
+                            >
+                              <IconoRango size={14} strokeWidth={2.5} />
                               {resumenCalificaciones.perfil.rango}
-                            </span>
+                            </button>
                           );
                         })()}
+                        {usuario.rol === 'repartidor' && (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2 py-1 text-[10px]">
+                            <Package size={13} />
+                            {resumenCalificaciones.total_pedidos} {resumenCalificaciones.total_pedidos === 1 ? 'servicio realizado' : 'servicios realizados'}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -6000,11 +6253,14 @@ export default function App() {
                               </div>
                             </div>
                             {pedido.mis_estrellas > 0 ? (
-                              <div className="flex items-center gap-1 text-amber-500" aria-label={`Calificaste con ${pedido.mis_estrellas} de 5 estrellas`}>
-                                {Array.from({ length: 5 }, (_, index) => (
-                                  <Star key={index} size={16} fill={index < pedido.mis_estrellas ? 'currentColor' : 'none'} />
-                                ))}
-                                <span className="ml-1 text-[10px] font-bold">Enviada</span>
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-1 text-amber-500" aria-label={`Calificaste con ${pedido.mis_estrellas} de 5 estrellas`}>
+                                  {Array.from({ length: 5 }, (_, index) => (
+                                    <Star key={index} size={16} fill={index < pedido.mis_estrellas ? 'currentColor' : 'none'} />
+                                  ))}
+                                  <span className="ml-1 text-[10px] font-bold">Enviada</span>
+                                </div>
+                                {pedido.mi_comentario && <p className="max-w-64 text-[10px] text-slate-500">{pedido.mi_comentario}</p>}
                               </div>
                             ) : (
                               <div className="flex flex-wrap items-center gap-2">
@@ -6162,6 +6418,63 @@ export default function App() {
                         <input type="text" disabled={solicitudCambioVehiculo?.estado === 'pendiente'} value={placaVehiculo} onChange={e => validarPlacaFormato(e.target.value)} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm uppercase ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
                         {errorPlaca && <p className="mt-1 text-[10px] font-bold text-red-600">{errorPlaca}</p>}
                       </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className={`space-y-3 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+                          <div>
+                            <h4 className="text-xs font-black">Capacidad de pasajeros</h4>
+                            <p className="mt-1 text-[10px] leading-relaxed text-slate-500">La moto admite como máximo 1 pasajero, sin contar al repartidor.</p>
+                          </div>
+                          <label className="block text-[11px] font-bold">
+                            Máximo en carro (sin conductor)
+                            <input
+                              type="number"
+                              min="1"
+                              max="8"
+                              step="1"
+                              inputMode="numeric"
+                              value={pasajerosMaxCarro}
+                              onChange={event => setPasajerosMaxCarro(event.target.value)}
+                              placeholder="Ej. 4"
+                              aria-label="Máximo de pasajeros que admite el carro, sin contar al conductor"
+                              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
+                            />
+                          </label>
+                        </div>
+                        <div className={`space-y-3 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+                          <div>
+                            <h4 className="text-xs font-black">Capacidad de envíos</h4>
+                            <p className="mt-1 text-[10px] leading-relaxed text-slate-500">Indica el peso máximo de carga en kilogramos.</p>
+                          </div>
+                          <label className="block text-[11px] font-bold">
+                            Moto · kg
+                            <input
+                              type="number"
+                              min="0.1"
+                              max="200"
+                              step="0.1"
+                              inputMode="decimal"
+                              value={pesoMaximoMotoKg}
+                              onChange={event => setPesoMaximoMotoKg(event.target.value)}
+                              placeholder="No especificado"
+                              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
+                            />
+                          </label>
+                          <label className="block text-[11px] font-bold">
+                            Carro · kg
+                            <input
+                              type="number"
+                              min="0.1"
+                              max="2000"
+                              step="0.1"
+                              inputMode="decimal"
+                              value={pesoMaximoCarroKg}
+                              onChange={event => setPesoMaximoCarroKg(event.target.value)}
+                              placeholder="No especificado"
+                              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
+                            />
+                          </label>
+                        </div>
+                      </div>
                       {solicitudCambioVehiculo && (
                         <p role="status" className={`rounded-xl p-3 text-xs ${solicitudCambioVehiculo.estado === 'pendiente' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200' : solicitudCambioVehiculo.estado === 'aprobada' ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
                           {solicitudCambioVehiculo.estado === 'pendiente'
@@ -6277,6 +6590,7 @@ export default function App() {
                 ['empresas', 'Empresas'],
                 ['campanas', 'Campañas'],
                 ['publicidad', 'Publicidad'],
+                ['usuarios', 'Usuarios'],
                 ['archivos', 'Chats']
               ] as const).map(([id, label]) => (
                 <button
@@ -6295,6 +6609,196 @@ export default function App() {
             </div>
 
             <div id="admin-section-panel" role="tabpanel" aria-labelledby={`admin-tab-${seccionAdmin}`} className="space-y-4">
+            {seccionAdmin === 'usuarios' && (
+              <>
+                <AdminAccordion
+                  title="Acreditar saldo de repartidor"
+                  darkMode={darkMode}
+                  badge={<DollarSign size={16} className="text-emerald-600" />}
+                >
+                  <form onSubmit={event => void acreditarSaldoRepartidorAdmin(event)} className="grid gap-3 sm:grid-cols-2">
+                    <label className="text-xs font-bold sm:col-span-2">
+                      Repartidor
+                      <select
+                        required
+                        value={repartidorAcreditarAdmin}
+                        onChange={event => setRepartidorAcreditarAdmin(event.target.value)}
+                        className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-xs ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
+                      >
+                        <option value="">Selecciona un repartidor</option>
+                        {usuariosAdmin
+                          .filter(user => user.rol === 'repartidor' && !user.es_admin)
+                          .map(user => (
+                            <option key={user.id} value={user.id}>
+                              {user.nombre} · saldo ${user.saldo_usd.toFixed(2)} USD
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <label className="text-xs font-bold">
+                      Monto a acreditar (USD)
+                      <input
+                        required
+                        type="number"
+                        min="0.01"
+                        max="1000000"
+                        step="0.01"
+                        inputMode="decimal"
+                        value={montoAcreditarAdmin}
+                        onChange={event => setMontoAcreditarAdmin(event.target.value)}
+                        className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-xs ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
+                      />
+                    </label>
+                    <label className="text-xs font-bold">
+                      Motivo o empresa que financia
+                      <input
+                        required
+                        minLength={5}
+                        maxLength={200}
+                        value={motivoAcreditarAdmin}
+                        onChange={event => setMotivoAcreditarAdmin(event.target.value)}
+                        placeholder="Ej. Incentivo financiado por Empresa X"
+                        className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-xs ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
+                      />
+                    </label>
+                    <p className="text-[11px] leading-relaxed text-slate-500 sm:col-span-2">
+                      El saldo se acreditará de inmediato y quedará registrado en los movimientos de la billetera y en la actividad administrativa.
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={acreditandoSaldoAdmin || !usuariosAdmin.some(user => user.rol === 'repartidor' && !user.es_admin)}
+                      className="rounded-xl bg-emerald-600 px-4 py-3 text-xs font-black text-white disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-2"
+                    >
+                      {acreditandoSaldoAdmin ? 'Acreditando…' : 'Acreditar saldo'}
+                    </button>
+                  </form>
+                </AdminAccordion>
+                <AdminAccordion
+                  title="Directorio y reputación de cuentas"
+                  darkMode={darkMode}
+                  badge={<span className="rounded-full bg-orange-50 px-2.5 py-1 text-[10px] font-bold text-[#FF5722]">{usuariosAdmin.length} cuentas</span>}
+                >
+                  <div className="space-y-4">
+                    <p className="text-[11px] text-slate-500">Las cuentas se ordenan dentro de cada categoría por promedio de calificación y luego por cantidad de reseñas.</p>
+                    <div className="flex flex-wrap gap-2" role="tablist" aria-label="Tipo de cuenta">
+                      {([
+                        ['repartidores', 'Repartidores'],
+                        ['clientes', 'Clientes'],
+                        ['admins', 'Administradores']
+                      ] as const).map(([group, label]) => {
+                        const count = usuariosAdmin.filter(user =>
+                          group === 'admins'
+                            ? user.es_admin
+                            : group === 'repartidores'
+                              ? user.rol === 'repartidor' && !user.es_admin
+                              : user.rol === 'cliente' && !user.es_admin
+                        ).length;
+                        return (
+                          <button
+                            key={group}
+                            type="button"
+                            role="tab"
+                            aria-selected={grupoUsuariosAdmin === group}
+                            onClick={() => setGrupoUsuariosAdmin(group)}
+                            className={`rounded-xl px-3 py-2 text-[11px] font-bold transition ${grupoUsuariosAdmin === group ? 'bg-[#FF5722] text-white' : darkMode ? 'bg-slate-950 text-slate-300 hover:bg-slate-800' : 'bg-slate-100 text-slate-600 hover:bg-orange-50'}`}
+                          >
+                            {label} · {count}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {(() => {
+                      const lista = usuariosAdmin
+                        .filter(user =>
+                          grupoUsuariosAdmin === 'admins'
+                            ? user.es_admin
+                            : grupoUsuariosAdmin === 'repartidores'
+                              ? user.rol === 'repartidor' && !user.es_admin
+                              : user.rol === 'cliente' && !user.es_admin
+                        )
+                        .sort((a, b) => b.promedio - a.promedio
+                          || b.cantidad_resenas - a.cantidad_resenas
+                          || a.nombre.localeCompare(b.nombre, 'es'));
+                      if (lista.length === 0) {
+                        return <p className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500 dark:border-slate-700">No hay cuentas en esta categoría.</p>;
+                      }
+                      return (
+                        <div className="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
+                          {lista.map(user => {
+                            const rango = aparienciaRango(user.rango);
+                            const IconoRango = rango.Icono;
+                            const abierto = usuariosAdminAbiertos.includes(user.id);
+                            const pagina = resenasUsuariosAdmin[user.id];
+                            return (
+                              <article key={user.id} className={`rounded-2xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-950/60' : 'border-slate-100 bg-slate-50'}`}>
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <h4 className="text-xs font-black">{user.nombre}</h4>
+                                      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-black ${rango.clases}`}>
+                                        <IconoRango size={12} /> {user.rango}
+                                      </span>
+                                      {user.es_admin && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[9px] font-black text-violet-700 dark:bg-violet-950/50 dark:text-violet-300">Admin</span>}
+                                      {user.es_empresa && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[9px] font-black text-sky-700 dark:bg-sky-950/50 dark:text-sky-300">Empresa{user.nombre_empresa ? ` · ${user.nombre_empresa}` : ''}</span>}
+                                    </div>
+                                    <p className="mt-1 break-all text-[10px] text-slate-500">{user.email} · cuenta #{user.id}</p>
+                                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px]">
+                                      <span className="inline-flex items-center gap-1 text-amber-500"><Star size={12} fill="currentColor" />{user.cantidad_resenas ? `${user.promedio.toFixed(2)} (${user.cantidad_resenas})` : 'Sin calificaciones'}</span>
+                                      {user.rol === 'repartidor' && <span>{user.servicios_completados} servicios · saldo ${user.saldo_usd.toFixed(2)} USD</span>}
+                                      <span className="capitalize">{user.es_admin ? 'Administrador' : user.es_empresa ? 'Empresa' : user.rol}</span>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    aria-expanded={abierto}
+                                    onClick={() => {
+                                      setUsuariosAdminAbiertos(current => abierto
+                                        ? current.filter(id => id !== user.id)
+                                        : [...current, user.id]);
+                                      if (!abierto && !pagina) void cargarResenasUsuarioAdmin(user.id);
+                                    }}
+                                    className={`shrink-0 rounded-lg border px-2.5 py-2 text-[10px] font-bold ${darkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-slate-200 text-slate-600 hover:bg-white'}`}
+                                  >
+                                    {abierto ? 'Ocultar reseñas' : `Ver reseñas (${user.cantidad_resenas})`}
+                                  </button>
+                                </div>
+                                {abierto && (
+                                  <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                                    {cargandoResenasUsuarioAdmin === user.id && <p className="text-[11px] text-slate-500">Cargando reseñas…</p>}
+                                    {errorResenasUsuarioAdmin && errorResenasUsuarioAdminId === user.id && <p role="alert" className="text-[11px] text-red-600">{errorResenasUsuarioAdmin}</p>}
+                                    {pagina?.resenas.map(resena => (
+                                      <div key={resena.id} className={`rounded-xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+                                        <div className="flex items-start justify-between gap-2">
+                                          <p className="text-[10px] font-bold">{resena.evaluador_nombre} · {etiquetaTipoServicio(resena.tipo_servicio)}</p>
+                                          <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-black text-amber-500"><Star size={11} fill="currentColor" />{resena.estrellas}/5</span>
+                                        </div>
+                                        <p className="mt-1 text-[9px] text-slate-500">{new Date(resena.creado_en).toLocaleString('es-VE')}</p>
+                                        {resena.comentario && <p className="mt-2 whitespace-pre-wrap break-words text-[11px] leading-relaxed">{resena.comentario}</p>}
+                                      </div>
+                                    ))}
+                                    {pagina && pagina.resenas.length === 0 && <p className="text-[11px] text-slate-500">Esta cuenta aún no tiene reseñas.</p>}
+                                    {pagina && pagina.resenas.length < pagina.total && (
+                                      <button
+                                        type="button"
+                                        disabled={cargandoResenasUsuarioAdmin === user.id}
+                                        onClick={() => void cargarResenasUsuarioAdmin(user.id, pagina.resenas.length)}
+                                        className="w-full rounded-xl border border-orange-200 px-3 py-2 text-[10px] font-bold text-[#D84315] disabled:opacity-50 dark:border-orange-900 dark:text-orange-300"
+                                      >
+                                        Mostrar más reseñas ({pagina.total - pagina.resenas.length})
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </article>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </AdminAccordion>
+              </>
+            )}
             {seccionAdmin === 'empresas' && (
               <AdminAccordion
                 title="Cuentas empresariales"
@@ -7004,7 +7508,7 @@ export default function App() {
       </main>
       {(perfilPublicoCargando || perfilPublico || errorPerfilPublico) && (
         <div className={`fixed inset-0 z-[120] flex items-center justify-center p-4 backdrop-blur-md ${darkMode ? 'bg-slate-950/75' : 'bg-slate-900/35'}`} role="dialog" aria-modal="true" aria-labelledby="public-profile-title">
-          <div className={`w-full max-w-sm space-y-4 rounded-3xl border p-6 shadow-2xl ${darkMode ? 'border-slate-700 bg-slate-800 text-white' : 'border-orange-100 bg-white text-slate-900'}`}>
+          <div className={`max-h-[85vh] w-full max-w-sm space-y-4 overflow-y-auto overscroll-contain rounded-3xl border p-6 shadow-2xl ${darkMode ? 'border-slate-700 bg-slate-800 text-white' : 'border-orange-100 bg-white text-slate-900'}`}>
             <div className="flex items-start justify-between gap-3">
               <h2 id="public-profile-title" className="text-lg font-black">Perfil y reputación</h2>
               <button type="button" aria-label="Cerrar perfil" onClick={() => { setPerfilPublico(null); setErrorPerfilPublico(''); }} className="rounded-xl p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700">
@@ -7047,26 +7551,93 @@ export default function App() {
                 {perfilPublico.rol === 'repartidor' && (
                   <div className="space-y-3">
                     <p className="text-xs"><strong>Vehículo:</strong> {perfilPublico.vehiculo || 'No registrado'}</p>
+                    <div className={`grid grid-cols-2 gap-2 rounded-xl border p-3 text-[11px] ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-100 bg-slate-50'}`}>
+                      <p><strong>Servicios:</strong> {perfilPublico.servicios_completados}</p>
+                      <p><strong>Tipo:</strong> {perfilPublico.tipo_vehiculo === 'moto' ? 'Moto' : 'Carro'}</p>
+                      <p className="col-span-2">
+                        <strong>Pasajeros:</strong>{' '}
+                        {perfilPublico.tipo_vehiculo === 'moto'
+                          ? '1 (sin contar al repartidor)'
+                          : perfilPublico.pasajeros_max == null
+                            ? 'No especificado'
+                            : `${perfilPublico.pasajeros_max} (sin contar al conductor)`}
+                      </p>
+                      <p className="col-span-2">
+                        <strong>Carga máxima:</strong>{' '}
+                        {perfilPublico.peso_maximo_kg == null
+                          ? 'No especificada'
+                          : `${perfilPublico.peso_maximo_kg.toLocaleString('es-VE')} kg`}
+                      </p>
+                    </div>
                     <div className="space-y-2">
                       <h3 className="text-xs font-black">Reseñas recientes</h3>
                       {perfilPublico.resenas.length === 0 ? (
                         <p className="rounded-xl bg-slate-50 p-3 text-[11px] text-slate-500 dark:bg-slate-900">Este repartidor aún no tiene reseñas.</p>
                       ) : perfilPublico.resenas.map(resena => (
-                        <article key={resena.id} className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-100 bg-slate-50'}`}>
-                          <div>
-                            <p className="text-[11px] font-bold">Cliente verificado · {etiquetaTipoServicio(resena.tipo_servicio)}</p>
-                            <p className="mt-0.5 text-[10px] text-slate-500">{new Date(resena.creado_en).toLocaleDateString('es-VE')}</p>
+                        <article key={resena.id} className={`space-y-2 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-100 bg-slate-50'}`}>
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="text-[11px] font-bold">Cliente verificado · {etiquetaTipoServicio(resena.tipo_servicio)}</p>
+                              <p className="mt-0.5 text-[10px] text-slate-500">{new Date(resena.creado_en).toLocaleDateString('es-VE')}</p>
+                            </div>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-black text-amber-500">
+                              <Star size={13} fill="currentColor" /> {resena.estrellas}/5
+                            </span>
                           </div>
-                          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-black text-amber-500">
-                            <Star size={13} fill="currentColor" /> {resena.estrellas}/5
-                          </span>
+                          {resena.comentario && <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">{resena.comentario}</p>}
                         </article>
                       ))}
+                      {perfilPublico.resenas.length < perfilPublico.total_resenas && (
+                        <button
+                          type="button"
+                          onClick={() => void cargarMasResenasPerfil()}
+                          disabled={perfilPublicoCargandoResenas}
+                          className={`inline-flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition disabled:opacity-60 ${darkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-700' : 'border-orange-200 text-[#D84315] hover:bg-orange-50'}`}
+                        >
+                          {perfilPublicoCargandoResenas
+                            ? 'Cargando reseñas…'
+                            : `Mostrar más reseñas (${perfilPublico.total_resenas - perfilPublico.resenas.length})`}
+                          <ChevronDown size={15} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
               </>
             )}
+          </div>
+        </div>
+      )}
+      {rangoModalAbierto && (
+        <div className={`fixed inset-0 z-[125] flex items-center justify-center p-4 backdrop-blur-md ${darkMode ? 'bg-slate-950/75' : 'bg-slate-900/35'}`} role="dialog" aria-modal="true" aria-labelledby="reputation-ranks-title">
+          <div className={`max-h-[85vh] w-full max-w-sm overflow-y-auto overscroll-contain rounded-3xl border p-5 shadow-2xl ${darkMode ? 'border-slate-700 bg-slate-800 text-white' : 'border-orange-100 bg-white text-slate-900'}`}>
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h2 id="reputation-ranks-title" className="text-lg font-black">Rangos de reputación</h2>
+                <p className="mt-1 text-xs text-slate-500">Tu rango mejora según las calificaciones que recibes.</p>
+              </div>
+              <button type="button" aria-label="Cerrar rangos" onClick={() => setRangoModalAbierto(false)} className="rounded-xl p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700">
+                <XCircle size={20} />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {rangosReputacion.map(({ nombre: nombreRango, criterio }) => {
+                const rango = aparienciaRango(nombreRango);
+                const IconoRango = rango.Icono;
+                const actual = resumenCalificaciones?.perfil.rango === nombreRango;
+                return (
+                  <div key={nombreRango} className={`flex items-center gap-3 rounded-2xl border p-3 ${actual ? (darkMode ? 'border-orange-500/60 bg-orange-950/20' : 'border-orange-300 bg-orange-50') : darkMode ? 'border-slate-700 bg-slate-900/70' : 'border-slate-100 bg-slate-50'}`}>
+                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border ${rango.clases}`}>
+                      <IconoRango size={21} strokeWidth={2.5} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-black">{nombreRango}{actual ? ' · Tu rango' : ''}</p>
+                      <p className="mt-0.5 text-[10px] text-slate-500">{criterio}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -7153,9 +7724,79 @@ export default function App() {
                 ? `Completaste el servicio de ${etiquetaTipoServicio(pedidoFinalizadoAnimacion.tipo_servicio).toLowerCase()}. Gracias por trabajar con Llévalo.`
                 : `Tu servicio de ${etiquetaTipoServicio(pedidoFinalizadoAnimacion.tipo_servicio).toLowerCase()} fue completado. ¡Gracias por elegir Llévalo!`}
             </p>
-            <button type="button" onClick={() => setPedidoFinalizadoAnimacion(null)} className="mt-6 w-full rounded-2xl bg-emerald-600 px-5 py-3 text-sm font-black text-white transition hover:bg-emerald-700">
-              Continuar
-            </button>
+            {usuario?.rol === 'cliente'
+              && pedidoFinalizadoAnimacion.cliente_id === usuario.id
+              && pedidoFinalizadoAnimacion.repartidor_id
+              && (() => {
+                const formulario = resenaFinalizacion.pedidoId === pedidoFinalizadoAnimacion.id
+                  ? resenaFinalizacion
+                  : { pedidoId: pedidoFinalizadoAnimacion.id, estrellas: 0, comentario: '', error: '', enviada: false };
+                return formulario.enviada ? (
+                  <div className="mt-5 space-y-3">
+                    <p role="status" className="rounded-xl bg-emerald-50 p-3 text-xs font-bold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      ¡Gracias! Tu calificación y comentario fueron enviados.
+                    </p>
+                    <button type="button" onClick={() => setPedidoFinalizadoAnimacion(null)} className="w-full rounded-2xl bg-emerald-600 px-5 py-3 text-sm font-black text-white transition hover:bg-emerald-700">
+                      Continuar
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    className="mt-5 space-y-3 text-left"
+                    onSubmit={event => {
+                      event.preventDefault();
+                      void enviarResenaFinalizacion();
+                    }}
+                  >
+                    <div className="text-center">
+                      <p className="text-xs font-black">¿Cómo fue tu experiencia con el repartidor?</p>
+                      <div className="mt-2 flex justify-center gap-1" role="group" aria-label="Califica al repartidor de 1 a 5 estrellas">
+                        {Array.from({ length: 5 }, (_, index) => {
+                          const valor = index + 1;
+                          return (
+                            <button
+                              key={valor}
+                              type="button"
+                              aria-label={`${valor} estrellas`}
+                              aria-pressed={formulario.estrellas === valor}
+                              onClick={() => setResenaFinalizacion({ ...formulario, estrellas: valor, error: '' })}
+                              className="rounded-lg p-1 text-amber-500 transition hover:scale-110"
+                            >
+                              <Star size={25} fill={valor <= formulario.estrellas ? 'currentColor' : 'none'} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <label className="block text-xs font-bold">
+                      Comentario (opcional)
+                      <textarea
+                        rows={3}
+                        maxLength={500}
+                        value={formulario.comentario}
+                        onChange={event => setResenaFinalizacion({ ...formulario, comentario: event.target.value, error: '' })}
+                        placeholder="Cuéntanos cómo te fue…"
+                        className={`mt-1 w-full resize-y rounded-xl border px-3 py-2 text-xs ${darkMode ? 'border-slate-700 bg-slate-950 text-white placeholder:text-slate-500' : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'}`}
+                      />
+                      <span className="mt-1 block text-right text-[10px] font-normal text-slate-500">{Array.from(formulario.comentario).length}/500</span>
+                    </label>
+                    {formulario.error && <p role="alert" className="rounded-xl bg-red-50 p-2 text-[11px] font-bold text-red-700 dark:bg-red-950/30 dark:text-red-300">{formulario.error}</p>}
+                    <button type="submit" disabled={calificandoPedidoId === pedidoFinalizadoAnimacion.id} className="w-full rounded-2xl bg-emerald-600 px-5 py-3 text-sm font-black text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">
+                      {calificandoPedidoId === pedidoFinalizadoAnimacion.id ? 'Enviando…' : 'Enviar calificación'}
+                    </button>
+                    <button type="button" onClick={() => setPedidoFinalizadoAnimacion(null)} className={`w-full rounded-2xl border px-5 py-2.5 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                      Continuar sin calificar
+                    </button>
+                  </form>
+                );
+              })()}
+            {!(usuario?.rol === 'cliente'
+              && pedidoFinalizadoAnimacion.cliente_id === usuario.id
+              && pedidoFinalizadoAnimacion.repartidor_id) && (
+              <button type="button" onClick={() => setPedidoFinalizadoAnimacion(null)} className="mt-6 w-full rounded-2xl bg-emerald-600 px-5 py-3 text-sm font-black text-white transition hover:bg-emerald-700">
+                Continuar
+              </button>
+            )}
           </div>
         </div>,
         document.body

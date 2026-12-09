@@ -72,6 +72,32 @@ export function AdvertisingCarousel({ anuncios, imageBaseUrl, darkMode }: Advert
         <div ref={carouselRef} onScroll={actualizarIndiceAlTerminarScroll} className={`horizontal-story-carousel ad-banner-carousel rounded-2xl ${darkMode ? 'bg-slate-950' : 'bg-[#FDFBF7]'}`} role="region" aria-label="Anuncios de aliados" aria-roledescription="carrusel" tabIndex={0}>
           {anuncios.map(anuncio => {
             const imageUrl = `${imageBaseUrl}${anuncio.imagenUrl}`;
+            const contenido = (
+              <>
+                <img
+                  src={imageUrl}
+                  alt={anuncio.titulo}
+                  loading="lazy"
+                  style={{ objectFit: anuncio.ajuste || 'cover' }}
+                />
+              </>
+            );
+            const clases = 'ad-banner-slide';
+            const estilo = { aspectRatio: proporcionAnuncio[anuncio.formato || 'banner'] };
+            if (!anuncio.destinoUrl) {
+              return (
+                <div
+                  key={anuncio.id}
+                  role="img"
+                  aria-label={anuncio.titulo}
+                  className={clases}
+                  data-formato={anuncio.formato || 'banner'}
+                  style={estilo}
+                >
+                  {contenido}
+                </div>
+              );
+            }
             return (
               <a
                 key={anuncio.id}
@@ -85,16 +111,11 @@ export function AdvertisingCarousel({ anuncios, imageBaseUrl, darkMode }: Advert
                   }
                 }}
                 aria-label={`Visitar ${anuncio.titulo}; se abre en una pestaña nueva`}
-                className="ad-banner-slide"
+                className={clases}
                 data-formato={anuncio.formato || 'banner'}
-                style={{ aspectRatio: proporcionAnuncio[anuncio.formato || 'banner'] }}
+                style={estilo}
               >
-                <img
-                  src={imageUrl}
-                  alt={anuncio.titulo}
-                  loading="lazy"
-                  style={{ objectFit: anuncio.ajuste || 'cover' }}
-                />
+                {contenido}
               </a>
             );
           })}

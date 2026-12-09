@@ -4,6 +4,7 @@ import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { pool } from '../db';
 import { requireAdmin, requireAuth, requireRole } from '../middleware/auth';
+import { ensureProfileColumns } from './auth';
 import { calcularGananciaRepartidor, calcularTarifa, comisionPorTipoVehiculo } from '../utils/pricing';
 import { obtenerConfiguracionTarifas } from '../utils/pricingSettings';
 import { estadoPagoAlCancelar, metodoPagoRequiereRevisionManual, referenciaPagoValida, solicitudExpirada } from '../utils/payments';
@@ -50,6 +51,7 @@ const parseChatMediaBody: RequestHandler = (req, res, next) => {
 
 const initTables = async () => {
   try {
+    await ensureProfileColumns();
     await asegurarTablasEmpresa();
     await asegurarTablasCampanas();
     await pool.query(`
@@ -162,6 +164,8 @@ const initTables = async () => {
         placa VARCHAR(30) NOT NULL,
         vehiculo_foto TEXT,
         calificacion NUMERIC(3,2) DEFAULT 5.0,
+        pasajeros_max SMALLINT CHECK (pasajeros_max BETWEEN 1 AND 8),
+        peso_maximo_kg NUMERIC(8,2) CHECK (peso_maximo_kg > 0 AND peso_maximo_kg <= 2000),
         estado VARCHAR(20) DEFAULT 'pendiente',
         creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
@@ -169,6 +173,10 @@ const initTables = async () => {
       ALTER TABLE postulaciones ADD COLUMN IF NOT EXISTS placa VARCHAR(30);
       ALTER TABLE postulaciones ADD COLUMN IF NOT EXISTS vehiculo_foto TEXT;
       ALTER TABLE postulaciones ADD COLUMN IF NOT EXISTS calificacion NUMERIC(3,2) DEFAULT 5.0;
+      ALTER TABLE postulaciones ADD COLUMN IF NOT EXISTS pasajeros_max SMALLINT
+        CHECK (pasajeros_max BETWEEN 1 AND 8);
+      ALTER TABLE postulaciones ADD COLUMN IF NOT EXISTS peso_maximo_kg NUMERIC(8,2)
+        CHECK (peso_maximo_kg > 0 AND peso_maximo_kg <= 2000);
 
       CREATE TABLE IF NOT EXISTS historial_pagos (
         id SERIAL PRIMARY KEY,
@@ -996,7 +1004,7 @@ router.get('/', async (req: Request, res: Response): Promise<any> => {
     const postulacionesRes = authUser.rol === 'cliente'
       ? await pool.query(
         `SELECT po.id, po.pedido_id, po.repartidor_id, po.repartidor_nombre,
-                po.vehiculo, po.calificacion, po.estado
+                po.vehiculo, po.calificacion, po.pasajeros_max, po.peso_maximo_kg, po.estado
          FROM postulaciones po
          JOIN pedidos pe ON pe.id = po.pedido_id
          WHERE pe.cliente_id = $1`,
@@ -1072,7 +1080,9 @@ router.post('/:id/postular', requireRole('repartidor'), async (req: Request, res
     }
 
     const repartidor = await client.query(
-      `SELECT nombre, tipo_vehiculo, vehiculo, placa, vehiculo_foto, calificacion
+      `SELECT nombre, tipo_vehiculo, vehiculo, placa, vehiculo_foto, calificacion,
+              CASE WHEN tipo_vehiculo = 'moto' THEN 1 ELSE pasajeros_max_carro END AS pasajeros_max,
+              CASE WHEN tipo_vehiculo = 'moto' THEN peso_maximo_moto_kg ELSE peso_maximo_carro_kg END AS peso_maximo_kg
        FROM usuarios
        WHERE id = $1 AND (rol = $2 OR es_admin = TRUE)
          AND correo_verificado = TRUE`,
@@ -1113,12 +1123,17 @@ router.post('/:id/postular', requireRole('repartidor'), async (req: Request, res
     }
 
     const nueva = await client.query(
-      `INSERT INTO postulaciones (pedido_id, repartidor_id, repartidor_nombre, vehiculo, placa, vehiculo_foto, calificacion, estado)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'pendiente') RETURNING *`,
+      `INSERT INTO postulaciones (
+         pedido_id, repartidor_id, repartidor_nombre, vehiculo, placa, vehiculo_foto,
+         calificacion, pasajeros_max, peso_maximo_kg, estado
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pendiente') RETURNING *`,
       [
         id, authUser.id, repartidor.rows[0].nombre, repartidor.rows[0].vehiculo,
         repartidor.rows[0].placa, repartidor.rows[0].vehiculo_foto || '',
-        repartidor.rows[0].calificacion || 5.0
+        repartidor.rows[0].calificacion || 5.0,
+        repartidor.rows[0].pasajeros_max,
+        repartidor.rows[0].peso_maximo_kg
       ]
     );
 

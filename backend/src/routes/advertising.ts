@@ -12,7 +12,7 @@ const IMAGE_DATA_PATTERN = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+
 interface AdvertisementRow {
   id: number;
   titulo: string;
-  destino_url: string;
+  destino_url: string | null;
   imagen_mime: string;
   activo: boolean;
   orden: number;
@@ -36,7 +36,7 @@ const asegurarTablaAnuncios = (): Promise<void> => {
       CREATE TABLE IF NOT EXISTS anuncios_publicitarios (
         id SERIAL PRIMARY KEY,
         titulo VARCHAR(100) NOT NULL,
-        destino_url TEXT NOT NULL,
+        destino_url TEXT NOT NULL DEFAULT '',
         imagen_mime VARCHAR(30) NOT NULL,
         imagen_data BYTEA NOT NULL,
         activo BOOLEAN NOT NULL DEFAULT TRUE,
@@ -56,7 +56,9 @@ const asegurarTablaAnuncios = (): Promise<void> => {
         ADD COLUMN IF NOT EXISTS ajuste VARCHAR(20) NOT NULL DEFAULT 'cover',
         ADD COLUMN IF NOT EXISTS empresa_usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
         ADD COLUMN IF NOT EXISTS estado VARCHAR(20) NOT NULL DEFAULT 'aprobado',
-        ADD COLUMN IF NOT EXISTS nota_revision VARCHAR(500)
+        ADD COLUMN IF NOT EXISTS nota_revision VARCHAR(500);
+        ALTER TABLE anuncios_publicitarios ALTER COLUMN destino_url DROP NOT NULL;
+        ALTER TABLE anuncios_publicitarios ALTER COLUMN destino_url SET DEFAULT ''
       `);
     }).catch(error => {
       tablasAnunciosListas = null;
@@ -83,6 +85,11 @@ const validarEnlace = (value: unknown): string | null => {
   }
 };
 
+const validarEnlaceOpcional = (value: unknown): string | null => {
+  if (value === undefined || value === null || value === '') return '';
+  return validarEnlace(value);
+};
+
 const validarImagen = (value: unknown): { mime: string; data: Buffer } | null => {
   if (typeof value !== 'string') return null;
   const match = IMAGE_DATA_PATTERN.exec(value);
@@ -95,7 +102,7 @@ const validarImagen = (value: unknown): { mime: string; data: Buffer } | null =>
 const vistaAnuncio = (row: AdvertisementRow) => ({
   id: row.id,
   titulo: row.titulo,
-  destinoUrl: row.destino_url,
+  destinoUrl: row.destino_url || '',
   activo: row.activo,
   orden: row.orden,
   formato: row.formato,
@@ -121,7 +128,7 @@ router.get('/', async (_req: Request, res: Response): Promise<void> => {
       anuncios: result.rows.map(row => ({
         id: row.id,
         titulo: row.titulo,
-        destinoUrl: row.destino_url,
+        destinoUrl: row.destino_url || '',
         activo: row.activo,
         orden: row.orden,
         formato: row.formato,
@@ -252,11 +259,11 @@ router.get('/empresa/mis-anuncios', requireAuth, requireRole('cliente'), async (
 router.post('/empresa', requireAuth, requireRole('cliente'), adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
   const usuarioId = req.authUser?.id;
   const titulo = typeof req.body?.titulo === 'string' ? req.body.titulo.trim() : '';
-  const destinoUrl = validarEnlace(req.body?.destinoUrl);
+  const destinoUrl = validarEnlaceOpcional(req.body?.destinoUrl);
   const imagen = validarImagen(req.body?.imagen);
   const formato = req.body?.formato;
   const ajuste = req.body?.ajuste;
-  if (!usuarioId || !titulo || titulo.length > 100 || !destinoUrl || !imagen
+  if (!usuarioId || !titulo || titulo.length > 100 || destinoUrl === null || !imagen
     || typeof formato !== 'string' || !formatosValidos.has(formato)
     || typeof ajuste !== 'string' || !ajustesValidos.has(ajuste)) {
     res.status(400).json({ error: 'Revisa el nombre, enlace HTTPS, imagen y formato del anuncio.' });
@@ -339,13 +346,13 @@ router.delete('/empresa/:id', requireAuth, requireRole('cliente'), adminActionRa
 
 router.post('/admin', requireAuth, requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
   const titulo = typeof req.body?.titulo === 'string' ? req.body.titulo.trim() : '';
-  const destinoUrl = validarEnlace(req.body?.destinoUrl);
+  const destinoUrl = validarEnlaceOpcional(req.body?.destinoUrl);
   const imagen = validarImagen(req.body?.imagen);
   const orden = req.body?.orden === undefined ? 0 : Number(req.body.orden);
   const activo = req.body?.activo === undefined ? true : req.body.activo;
   const formato = req.body?.formato === undefined ? 'banner' : req.body.formato;
   const ajuste = req.body?.ajuste === undefined ? 'cover' : req.body.ajuste;
-  if (!titulo || titulo.length > 100 || !destinoUrl || !imagen
+  if (!titulo || titulo.length > 100 || destinoUrl === null || !imagen
     || !Number.isSafeInteger(orden) || orden < 0 || orden > 10_000
     || typeof formato !== 'string' || !formatosValidos.has(formato)
     || typeof ajuste !== 'string' || !ajustesValidos.has(ajuste)
@@ -416,13 +423,13 @@ router.put('/admin/:id/moderacion', requireAuth, requireAdmin, adminActionRateLi
 router.put('/admin/:id', requireAuth, requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
   const id = obtenerId(req.params.id);
   const titulo = typeof req.body?.titulo === 'string' ? req.body.titulo.trim() : '';
-  const destinoUrl = validarEnlace(req.body?.destinoUrl);
+  const destinoUrl = validarEnlaceOpcional(req.body?.destinoUrl);
   const imagen = req.body?.imagen === undefined ? null : validarImagen(req.body.imagen);
   const activo = req.body?.activo;
   const orden = Number(req.body?.orden);
   const formato = req.body?.formato === undefined ? null : req.body.formato;
   const ajuste = req.body?.ajuste === undefined ? null : req.body.ajuste;
-  if (!id || !titulo || titulo.length > 100 || !destinoUrl
+  if (!id || !titulo || titulo.length > 100 || destinoUrl === null
     || (req.body?.imagen !== undefined && !imagen)
     || typeof activo !== 'boolean'
     || (formato !== null && (typeof formato !== 'string' || !formatosValidos.has(formato)))

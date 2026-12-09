@@ -39,6 +39,9 @@ interface UsuarioFila {
   tipo_vehiculo?: 'moto' | 'carro' | null;
   placa?: string | null;
   vehiculo_foto?: string | null;
+  pasajeros_max_carro?: number | string | null;
+  peso_maximo_moto_kg?: number | string | null;
+  peso_maximo_carro_kg?: number | string | null;
   calificacion?: number | string | null;
   es_admin?: boolean | null;
   correo_verificado?: boolean | null;
@@ -75,7 +78,7 @@ let onboardingTablesReady: Promise<void> | null = null;
 let onboardingCleanupDay = '';
 let onboardingCleanupPromise: Promise<void> | null = null;
 
-const ensureProfileColumns = () => {
+export const ensureProfileColumns = () => {
   if (!profileColumnsReady) {
     profileColumnsReady = pool.query(`
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS cedula VARCHAR(30);
@@ -85,6 +88,12 @@ const ensureProfileColumns = () => {
         CHECK (tipo_vehiculo IN ('moto', 'carro'));
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS placa VARCHAR(30);
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS vehiculo_foto TEXT;
+      ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS pasajeros_max_carro SMALLINT
+        CHECK (pasajeros_max_carro BETWEEN 1 AND 8);
+      ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS peso_maximo_moto_kg NUMERIC(8,2)
+        CHECK (peso_maximo_moto_kg > 0 AND peso_maximo_moto_kg <= 200);
+      ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS peso_maximo_carro_kg NUMERIC(8,2)
+        CHECK (peso_maximo_carro_kg > 0 AND peso_maximo_carro_kg <= 2000);
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS calificacion NUMERIC(3,2) DEFAULT 5.0;
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS es_admin BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS correo_verificado BOOLEAN NOT NULL DEFAULT TRUE;
@@ -237,6 +246,9 @@ const usuarioPublico = (user: UsuarioFila) => ({
   tipo_vehiculo: user.tipo_vehiculo || 'moto',
   placa: user.placa || '',
   vehiculo_foto: user.vehiculo_foto || '',
+  pasajeros_max_carro: user.pasajeros_max_carro == null ? null : Number(user.pasajeros_max_carro),
+  peso_maximo_moto_kg: user.peso_maximo_moto_kg == null ? null : Number(user.peso_maximo_moto_kg),
+  peso_maximo_carro_kg: user.peso_maximo_carro_kg == null ? null : Number(user.peso_maximo_carro_kg),
   calificacion: user.calificacion === null || user.calificacion === undefined
     ? undefined
     : Number(user.calificacion),
@@ -1015,7 +1027,7 @@ router.put('/active-role', requireAuth, requireAdmin, adminActionRateLimit, asyn
   try {
     await ensureProfileColumns();
     const result = await pool.query(
-      'SELECT id, nombre, email, telefono, rol, cedula, foto, vehiculo, tipo_vehiculo, placa, vehiculo_foto, calificacion, es_admin, correo_verificado, telefono_verificado FROM usuarios WHERE id = $1 AND es_admin = TRUE',
+      'SELECT id, nombre, email, telefono, rol, cedula, foto, vehiculo, tipo_vehiculo, placa, vehiculo_foto, pasajeros_max_carro, peso_maximo_moto_kg, peso_maximo_carro_kg, calificacion, es_admin, correo_verificado, telefono_verificado FROM usuarios WHERE id = $1 AND es_admin = TRUE',
       [authUser.id]
     );
     if (result.rows.length === 0) return res.status(403).json({ error: 'Esta acción requiere permisos de administrador.' });
@@ -1114,6 +1126,7 @@ router.get('/profile/vehicle-change', requireAuth, async (req: Request, res: Res
     await ensureOnboardingTables();
     const result = await pool.query(
       `SELECT u.tipo_vehiculo, u.vehiculo, u.placa, u.vehiculo_foto,
+              u.pasajeros_max_carro, u.peso_maximo_moto_kg, u.peso_maximo_carro_kg,
               (SELECT json_build_object(
                 'id', s.id, 'tipo_vehiculo_actual', s.tipo_vehiculo_actual,
                 'tipo_vehiculo_solicitado', s.tipo_vehiculo_solicitado,
@@ -1133,6 +1146,9 @@ router.get('/profile/vehicle-change', requireAuth, async (req: Request, res: Res
       vehiculo: result.rows[0].vehiculo,
       placa: result.rows[0].placa,
       vehiculo_foto: result.rows[0].vehiculo_foto,
+      pasajeros_max_carro: result.rows[0].pasajeros_max_carro,
+      peso_maximo_moto_kg: result.rows[0].peso_maximo_moto_kg,
+      peso_maximo_carro_kg: result.rows[0].peso_maximo_carro_kg,
       solicitud: result.rows[0].solicitud
     });
   } catch (error) {
@@ -1281,11 +1297,30 @@ router.put('/profile', requireAuth, async (req: Request, res: Response): Promise
   if (!authUser) return res.status(401).json({ error: 'Sesión inválida.' });
 
   const { foto, vehiculo, placa, vehiculo_foto } = req.body ?? {};
+  const body = req.body ?? {};
+  const hasPassengerCapacity = Object.prototype.hasOwnProperty.call(body, 'pasajeros_max_carro');
+  const hasMotorcycleWeight = Object.prototype.hasOwnProperty.call(body, 'peso_maximo_moto_kg');
+  const hasCarWeight = Object.prototype.hasOwnProperty.call(body, 'peso_maximo_carro_kg');
+  const parseOptionalNumber = (value: unknown): number | null => {
+    if (value === null || value === '') return null;
+    if (typeof value !== 'number' && typeof value !== 'string') return Number.NaN;
+    return Number(value);
+  };
+  const passengerCapacity = parseOptionalNumber(body.pasajeros_max_carro);
+  const motorcycleWeight = parseOptionalNumber(body.peso_maximo_moto_kg);
+  const carWeight = parseOptionalNumber(body.peso_maximo_carro_kg);
+  const capacitiesValid = (!hasPassengerCapacity || passengerCapacity === null
+    || (Number.isInteger(passengerCapacity) && passengerCapacity >= 1 && passengerCapacity <= 8))
+    && (!hasMotorcycleWeight || motorcycleWeight === null
+      || (Number.isFinite(motorcycleWeight) && motorcycleWeight >= 0.1 && motorcycleWeight <= 200))
+    && (!hasCarWeight || carWeight === null
+      || (Number.isFinite(carWeight) && carWeight >= 0.1 && carWeight <= 2000));
   if (typeof foto !== 'string' || foto.length > 1_000_000
     || (authUser.rol === 'repartidor' && (
       typeof vehiculo !== 'string' || !vehiculo.trim() || vehiculo.length > 100
       || typeof placa !== 'string' || placa.length > 30
       || typeof vehiculo_foto !== 'string' || vehiculo_foto.length > 1_000_000
+      || !capacitiesValid
     ))) {
     return res.status(400).json({ error: 'Los datos del perfil no son válidos.' });
   }
@@ -1295,15 +1330,27 @@ router.put('/profile', requireAuth, async (req: Request, res: Response): Promise
     const result = authUser.rol === 'repartidor'
       ? await pool.query(
         `UPDATE usuarios
-         SET foto = $1, vehiculo = $2, placa = $3, vehiculo_foto = $4
-         WHERE id = $5 AND (rol = 'repartidor' OR es_admin = TRUE)
-         RETURNING id, nombre, email, telefono, rol, cedula, foto, vehiculo, tipo_vehiculo, placa, vehiculo_foto, calificacion, es_admin, correo_verificado, telefono_verificado`,
-        [foto, vehiculo.trim(), placa.trim(), vehiculo_foto, authUser.id]
+         SET foto = $1, vehiculo = $2, placa = $3, vehiculo_foto = $4,
+             pasajeros_max_carro = CASE WHEN $5 THEN $6 ELSE pasajeros_max_carro END,
+             peso_maximo_moto_kg = CASE WHEN $7 THEN $8 ELSE peso_maximo_moto_kg END,
+             peso_maximo_carro_kg = CASE WHEN $9 THEN $10 ELSE peso_maximo_carro_kg END
+         WHERE id = $11 AND (rol = 'repartidor' OR es_admin = TRUE)
+         RETURNING id, nombre, email, telefono, rol, cedula, foto, vehiculo, tipo_vehiculo, placa, vehiculo_foto,
+                   pasajeros_max_carro, peso_maximo_moto_kg, peso_maximo_carro_kg, calificacion, es_admin,
+                   correo_verificado, telefono_verificado`,
+        [
+          foto, vehiculo.trim(), placa.trim(), vehiculo_foto,
+          hasPassengerCapacity, hasPassengerCapacity ? passengerCapacity : null,
+          hasMotorcycleWeight, hasMotorcycleWeight ? motorcycleWeight : null,
+          hasCarWeight, hasCarWeight ? carWeight : null, authUser.id
+        ]
       )
       : await pool.query(
         `UPDATE usuarios SET foto = $1
          WHERE id = $2 AND (rol = 'cliente' OR es_admin = TRUE)
-        RETURNING id, nombre, email, telefono, rol, cedula, foto, vehiculo, tipo_vehiculo, placa, vehiculo_foto, calificacion, es_admin, correo_verificado, telefono_verificado`,
+        RETURNING id, nombre, email, telefono, rol, cedula, foto, vehiculo, tipo_vehiculo, placa, vehiculo_foto,
+                  pasajeros_max_carro, peso_maximo_moto_kg, peso_maximo_carro_kg, calificacion, es_admin,
+                  correo_verificado, telefono_verificado`,
         [foto, authUser.id]
       );
 

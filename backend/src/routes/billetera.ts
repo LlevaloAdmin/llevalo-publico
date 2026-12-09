@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import type { PoolClient } from 'pg';
 import { pool } from '../db';
 import { requireAdmin, requireAuth, requireRole } from '../middleware/auth';
+import { adminActionRateLimit } from '../middleware/rateLimits';
 import { notifyAdminsOfPendingWalletTopUp } from '../utils/pushNotifications';
 import { registrarActividad } from '../utils/activity';
 import { obtenerTasasCambio } from '../utils/exchangeRates';
@@ -203,6 +204,84 @@ router.put('/admin/config', requireAdmin, async (req: Request, res: Response): P
   } catch (error) {
     console.error('Error al guardar el límite de deuda:', error);
     res.status(500).json({ error: 'No se pudo guardar el límite de deuda.' });
+  }
+});
+
+router.post('/admin/acreditaciones', requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<any> => {
+  const repartidorId = obtenerId(String(req.body?.repartidorId ?? ''));
+  const montoSolicitado = Number(req.body?.montoUsd);
+  const montoUsd = Number.isFinite(montoSolicitado) ? Number(montoSolicitado.toFixed(2)) : Number.NaN;
+  const detalle = typeof req.body?.detalle === 'string' ? req.body.detalle.trim() : '';
+  const adminId = req.authUser?.id;
+  if (!repartidorId || !adminId || !Number.isFinite(montoUsd) || montoUsd < 0.01 || montoUsd > 1_000_000
+    || detalle.length < 5 || detalle.length > 200) {
+    return res.status(400).json({ error: 'Selecciona un repartidor, indica un monto entre $0.01 y $1,000,000 USD y una razón de 5 a 200 caracteres.' });
+  }
+
+  let client: PoolClient | null = null;
+  try {
+    await tablasPedidosListas;
+    await asegurarTablasBilletera();
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const repartidor = await client.query(
+      `SELECT id, nombre FROM usuarios
+       WHERE id = $1 AND rol = 'repartidor' AND es_admin = FALSE
+         AND correo_verificado = TRUE
+       FOR UPDATE`,
+      [repartidorId]
+    );
+    if (!repartidor.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'No se encontró una cuenta activa de repartidor para acreditar.' });
+    }
+    await client.query(
+      `INSERT INTO billeteras_repartidor (repartidor_id)
+       VALUES ($1) ON CONFLICT (repartidor_id) DO NOTHING`,
+      [repartidorId]
+    );
+    const wallet = await client.query(
+      'SELECT saldo_usd FROM billeteras_repartidor WHERE repartidor_id = $1 FOR UPDATE',
+      [repartidorId]
+    );
+    const saldoNuevo = Number((Number(wallet.rows[0]?.saldo_usd ?? 0) + montoUsd).toFixed(2));
+    await client.query(
+      `UPDATE billeteras_repartidor
+       SET saldo_usd = $2, actualizado_en = CURRENT_TIMESTAMP
+       WHERE repartidor_id = $1`,
+      [repartidorId, saldoNuevo]
+    );
+    await client.query(
+      `INSERT INTO movimientos_billetera
+       (repartidor_id, tipo, monto_usd, saldo_resultante_usd, actor_id, detalle)
+       VALUES ($1, 'recarga', $2, $3, $4, $5)`,
+      [repartidorId, montoUsd, saldoNuevo, adminId, `Acreditación administrativa: ${detalle}`]
+    );
+    await registrarActividad(
+      client,
+      adminId,
+      'admin',
+      'recarga_billetera_administrativa',
+      `Acreditó $${montoUsd.toFixed(2)} USD a la billetera del repartidor ${repartidorId}. Motivo: ${detalle}`,
+      null
+    );
+    await client.query('COMMIT');
+    return res.json({
+      mensaje: `Se acreditaron $${montoUsd.toFixed(2)} USD a ${repartidor.rows[0].nombre}.`,
+      saldoUsd: saldoNuevo
+    });
+  } catch (error) {
+    console.error('No se pudo acreditar saldo desde administración:', error);
+    if (client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Error al revertir la acreditación administrativa:', rollbackError);
+      }
+    }
+    return res.status(500).json({ error: 'No se pudo acreditar el saldo.' });
+  } finally {
+    client?.release();
   }
 });
 

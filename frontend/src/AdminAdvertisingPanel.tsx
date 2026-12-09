@@ -401,8 +401,8 @@ export function AdminAdvertisingPanel({
           <input required maxLength={100} value={titulo} onChange={event => setTitulo(event.target.value)} placeholder="High Store" className={campo} />
         </label>
         <label className="min-w-0 space-y-1 text-[11px] font-bold">
-          Enlace al abrir el banner
-          <input required type="url" pattern="https://.*" value={destinoUrl} onChange={event => setDestinoUrl(event.target.value)} placeholder="https://instagram.com/..." className={campo} />
+          Enlace al abrir el banner (opcional)
+          <input type="url" pattern="https://.*" value={destinoUrl} onChange={event => setDestinoUrl(event.target.value)} placeholder="Déjalo vacío para que no tenga enlace" className={campo} />
         </label>
         <label className="min-w-0 space-y-1 text-[11px] font-bold">
           Orden de aparición
@@ -504,7 +504,9 @@ export function AdminAdvertisingPanel({
                   {anuncio.empresaUsuarioId && <p className="mt-1 text-[10px] font-semibold text-slate-500">Empresa: {anuncio.empresaNombre || `cuenta #${anuncio.empresaUsuarioId}`}</p>}
                   {anuncio.estado && <p className={`mt-1 text-[10px] font-bold ${anuncio.estado === 'aprobado' ? 'text-emerald-600' : anuncio.estado === 'rechazado' ? 'text-red-500' : 'text-amber-600'}`}>{anuncio.estado === 'en_revision' ? 'En revisión' : anuncio.estado === 'aprobado' ? 'Aprobado' : 'Rechazado'}</p>}
                   {anuncio.notaRevision && <p className="mt-1 text-[10px] text-slate-500">{anuncio.notaRevision}</p>}
-                  <a href={anuncio.destinoUrl} target="_blank" rel="noopener noreferrer" className="mt-1 block truncate text-[10px] text-[#FF5722]">{anuncio.destinoUrl}</a>
+                  {anuncio.destinoUrl
+                    ? <a href={anuncio.destinoUrl} target="_blank" rel="noopener noreferrer" className="mt-1 block truncate text-[10px] text-[#FF5722]">{anuncio.destinoUrl}</a>
+                    : <p className="mt-1 text-[10px] text-slate-500">Sin enlace</p>}
                   <p className="mt-1 text-[10px] text-slate-500">Orden {anuncio.orden}</p>
                 </div>
                 <div className="flex shrink-0 gap-2">
