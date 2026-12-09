@@ -6,10 +6,11 @@ import { notifyAdminsOfPendingWalletTopUp } from '../utils/pushNotifications';
 import { registrarActividad } from '../utils/activity';
 import { obtenerTasasCambio } from '../utils/exchangeRates';
 import { asegurarTablasBilletera } from '../utils/courierWallet';
+import { billeteraRepartidorBloqueada, minimoRecargaBilleteraUsd, MINIMO_RECARGA_BILLETERA_USD } from '../utils/walletRules';
 import { tablasPedidosListas } from './pedidos';
 
 const router = Router();
-const MINIMO_RECARGA_USD = 5;
+const LIMITE_DEUDA_DEFAULT_USD = 5;
 
 const obtenerId = (value: string | string[] | undefined): number | null => {
   if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
@@ -48,12 +49,13 @@ router.get('/', requireRole('repartidor'), async (req: Request, res: Response): 
       obtenerTasasCambio()
     ]);
     const saldoUsd = Number(wallet.rows[0]?.saldo_usd ?? 0);
-    const limiteDeudaUsd = Number(config.rows[0]?.limite_deuda_usd ?? MINIMO_RECARGA_USD);
+    const limiteDeudaUsd = Number(config.rows[0]?.limite_deuda_usd ?? LIMITE_DEUDA_DEFAULT_USD);
+    const bloqueado = billeteraRepartidorBloqueada(saldoUsd, limiteDeudaUsd);
     res.json({
       saldoUsd,
       limiteDeudaUsd,
-      bloqueado: saldoUsd <= -limiteDeudaUsd,
-      minimoRecargaUsd: MINIMO_RECARGA_USD,
+      bloqueado,
+      minimoRecargaUsd: minimoRecargaBilleteraUsd(saldoUsd, limiteDeudaUsd),
       tasaBcv: rates.bolivaresPorDolar,
       tasaDesactualizada: rates.desactualizada,
       pagoMovil: bank.rows[0] ?? null,
@@ -68,22 +70,48 @@ router.get('/', requireRole('repartidor'), async (req: Request, res: Response): 
 
 router.post('/recargas', requireRole('repartidor'), async (req: Request, res: Response): Promise<any> => {
   const repartidorId = req.authUser?.id;
-  const montoUsd = Number(req.body?.montoUsd);
+  const montoSolicitadoUsd = Number(req.body?.montoUsd);
+  const montoUsd = Number.isFinite(montoSolicitadoUsd) ? Number(montoSolicitadoUsd.toFixed(2)) : Number.NaN;
   const referencia = typeof req.body?.referencia === 'string' ? req.body.referencia.trim() : '';
   if (!repartidorId) return res.status(401).json({ error: 'Sesión inválida.' });
-  if (!Number.isFinite(montoUsd) || montoUsd < MINIMO_RECARGA_USD || montoUsd > 10000
+  if (!Number.isFinite(montoUsd) || montoUsd < MINIMO_RECARGA_BILLETERA_USD || montoUsd > 99_999_999.99
     || !/^\d{1,10}$/.test(referencia)) {
-    return res.status(400).json({ error: 'La recarga mínima es $5 USD e incluye una referencia válida de Pago Móvil.' });
+    return res.status(400).json({ error: 'La recarga mínima es $1 USD e incluye una referencia válida de Pago Móvil.' });
   }
 
   let client: PoolClient | null = null;
   try {
     await tablasPedidosListas;
     await asegurarTablasBilletera();
-    const tasas = await obtenerTasasCambio();
-    const montoBs = Number((montoUsd * tasas.bolivaresPorDolar).toFixed(2));
     client = await pool.connect();
     await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO billeteras_repartidor (repartidor_id)
+       VALUES ($1) ON CONFLICT (repartidor_id) DO NOTHING`,
+      [repartidorId]
+    );
+    const wallet = await client.query(
+      'SELECT saldo_usd FROM billeteras_repartidor WHERE repartidor_id = $1 FOR UPDATE',
+      [repartidorId]
+    );
+    const config = await client.query(
+      'SELECT limite_deuda_usd FROM configuracion_billetera WHERE id = 1 FOR SHARE'
+    );
+    const saldoUsd = Number(wallet.rows[0]?.saldo_usd ?? 0);
+    const limiteDeudaUsd = Number(config.rows[0]?.limite_deuda_usd ?? LIMITE_DEUDA_DEFAULT_USD);
+    const bloqueado = billeteraRepartidorBloqueada(saldoUsd, limiteDeudaUsd);
+    const minimoRecargaUsd = minimoRecargaBilleteraUsd(saldoUsd, limiteDeudaUsd);
+    if (montoUsd < minimoRecargaUsd) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: bloqueado
+          ? `Para desbloquear tu cuenta debes pagar toda la deuda: $${minimoRecargaUsd.toFixed(2)} USD.`
+          : 'La recarga mínima es $1.00 USD.'
+      });
+    }
+
+    const tasas = await obtenerTasasCambio();
+    const montoBs = Number((montoUsd * tasas.bolivaresPorDolar).toFixed(2));
     const bank = await client.query(
       `SELECT banco, telefono, cedula, titular FROM configuracion_pago_movil WHERE id = 1`
     );
@@ -149,7 +177,7 @@ router.get('/admin', requireAdmin, async (_req: Request, res: Response): Promise
       )
     ]);
     res.json({
-      limiteDeudaUsd: Number(config.rows[0]?.limite_deuda_usd ?? MINIMO_RECARGA_USD),
+      limiteDeudaUsd: Number(config.rows[0]?.limite_deuda_usd ?? LIMITE_DEUDA_DEFAULT_USD),
       recargas: recargas.rows
     });
   } catch (error) {

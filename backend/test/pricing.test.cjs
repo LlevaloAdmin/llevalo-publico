@@ -135,7 +135,11 @@ test('validates tariff values and formats stable order codes', () => {
     carroViajesLargosPorKm: 0.75,
     comisionPorcentaje: 0,
     comisionMotoPorcentaje: 0,
-    comisionCarroPorcentaje: 0
+    comisionCarroPorcentaje: 0,
+    recargoNocturno: {
+      envios: { moto: 30, carro: 30 },
+      viajes: { moto: 30, carro: 30 }
+    }
   }), true);
   assert.equal(esConfiguracionTarifasValida({
     enviosPorKm: -1,
@@ -174,4 +178,18 @@ test('validates tariff values and formats stable order codes', () => {
   }), false);
   assert.equal(codigoPedido(39), 'LLV-000039');
   assert.equal(codigoPedido(1234567), 'LLV-1234567');
+});
+
+test('applies the configured nocturnal surcharge only between midnight and 6 AM in Caracas', () => {
+  const tarifas = {
+    ...require('../dist/utils/pricing.js').TARIFAS_POR_DEFECTO,
+    recargoNocturno: {
+      envios: { moto: 30, carro: 10 },
+      viajes: { moto: 20, carro: 40 }
+    }
+  };
+  assert.equal(calcularTarifa('envios', 10, tarifas, 'moto', new Date('2025-01-15T04:00:00.000Z')), 6.5);
+  assert.equal(calcularTarifa('envios', 10, tarifas, 'carro', new Date('2025-01-15T04:00:00.000Z')), 8.25);
+  assert.equal(calcularTarifa('viajes', 10, tarifas, 'moto', new Date('2025-01-15T04:00:00.000Z')), 3.36);
+  assert.equal(calcularTarifa('viajes', 10, tarifas, 'moto', new Date('2025-01-15T10:00:00.000Z')), 2.8);
 });

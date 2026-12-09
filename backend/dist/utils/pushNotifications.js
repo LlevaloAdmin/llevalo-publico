@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.notifyDriverOfUpdate = exports.notifyAdminsOfPendingAd = exports.notifyAdminsOfPendingPayment = exports.notifyDriversOfNewOrder = exports.ensurePushTargetsTable = void 0;
+exports.notifyDriverOfUpdate = exports.notifyAdminsOfPendingAd = exports.notifyAdminsOfPendingWalletTopUp = exports.notifyAdminsOfPendingPayment = exports.notifyDriversOfNewOrder = exports.ensurePushTargetsTable = void 0;
 const app_1 = require("firebase-admin/app");
 const messaging_1 = require("firebase-admin/messaging");
 const db_1 = require("../db");
@@ -77,7 +77,8 @@ const sendToTargets = async (targets, event) => {
     const remainingSeconds = event.deadline
         ? Math.max(1, Math.ceil((Date.parse(event.deadline) - Date.now()) / 1000))
         : undefined;
-    const ttlSeconds = event.kind === 'admin_payment_pending' || event.kind === 'admin_ad_pending'
+    const ttlSeconds = event.kind === 'admin_payment_pending'
+        || event.kind === 'admin_wallet_pending' || event.kind === 'admin_ad_pending'
         ? 604_800
         : remainingSeconds ?? 60;
     const messageData = {
@@ -87,6 +88,8 @@ const sendToTargets = async (targets, event) => {
     };
     if (event.orderId !== undefined)
         messageData.orderId = String(event.orderId);
+    if (event.walletTopUpId !== undefined)
+        messageData.walletTopUpId = String(event.walletTopUpId);
     if (event.adId !== undefined)
         messageData.adId = String(event.adId);
     if (event.serviceType)
@@ -177,6 +180,20 @@ const notifyAdminsOfPendingPayment = async (pedido) => {
     });
 };
 exports.notifyAdminsOfPendingPayment = notifyAdminsOfPendingPayment;
+const notifyAdminsOfPendingWalletTopUp = async (recarga) => {
+    await (0, exports.ensurePushTargetsTable)();
+    const result = await db_1.pool.query(`SELECT d.token, d.platform
+     FROM notification_devices d
+     JOIN usuarios u ON u.id = d.user_id
+     WHERE u.es_admin = TRUE AND u.id <> $1`, [recarga.repartidorId]);
+    await sendToTargets(result.rows, {
+        kind: 'admin_wallet_pending',
+        walletTopUpId: recarga.id,
+        title: 'Recarga de billetera por verificar',
+        body: `Recarga #${recarga.id} · $${recarga.montoUsd.toFixed(2)} USD. Revisa el Pago Móvil.`
+    });
+};
+exports.notifyAdminsOfPendingWalletTopUp = notifyAdminsOfPendingWalletTopUp;
 const notifyAdminsOfPendingAd = async (anuncio) => {
     await (0, exports.ensurePushTargetsTable)();
     const result = await db_1.pool.query(`SELECT d.token, d.platform

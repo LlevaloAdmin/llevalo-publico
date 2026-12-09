@@ -29,6 +29,7 @@ const asegurarTablaConfiguracion = () => {
           CHECK (comision_moto_porcentaje >= 0 AND comision_moto_porcentaje <= 100),
         comision_carro_porcentaje NUMERIC(5, 2) DEFAULT 0
           CHECK (comision_carro_porcentaje >= 0 AND comision_carro_porcentaje <= 100),
+        recargo_nocturno JSONB NOT NULL DEFAULT '{"envios":{"moto":30,"carro":30},"viajes":{"moto":30,"carro":30}}'::jsonb,
         moneda_visualizacion VARCHAR(8) NOT NULL DEFAULT 'VES'
           CHECK (moneda_visualizacion IN ('VES', 'EUR', 'USDT')),
         actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -37,6 +38,9 @@ const asegurarTablaConfiguracion = () => {
         ADD COLUMN IF NOT EXISTS moneda_visualizacion VARCHAR(8) NOT NULL DEFAULT 'VES';
       ALTER TABLE configuracion_tarifas
         ADD COLUMN IF NOT EXISTS actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP;
+      ALTER TABLE configuracion_tarifas
+        ADD COLUMN IF NOT EXISTS recargo_nocturno JSONB NOT NULL
+        DEFAULT '{"envios":{"moto":30,"carro":30},"viajes":{"moto":30,"carro":30}}'::jsonb;
       ALTER TABLE configuracion_tarifas
         ADD COLUMN IF NOT EXISTS version_minimos_envios SMALLINT NOT NULL DEFAULT 0;
       ALTER TABLE configuracion_tarifas
@@ -161,7 +165,8 @@ const convertirFila = (fila) => ({
     carroViajesLargosPorKm: Number(fila.carro_viajes_largo_por_km),
     comisionPorcentaje: Number(fila.comision_porcentaje),
     comisionMotoPorcentaje: Number(fila.comision_moto_porcentaje),
-    comisionCarroPorcentaje: Number(fila.comision_carro_porcentaje)
+    comisionCarroPorcentaje: Number(fila.comision_carro_porcentaje),
+    recargoNocturno: fila.recargo_nocturno ?? pricing_1.RECARGO_NOCTURNO_POR_DEFECTO
 });
 const obtenerConfiguracionTarifas = async () => {
     await asegurarTablaConfiguracion();
@@ -170,7 +175,8 @@ const obtenerConfiguracionTarifas = async () => {
             envios_carro_tarifa_minima, carro_por_km, carro_envios_por_km,
             carro_envios_largos_por_km,
             carro_viajes_corto_por_km, carro_viajes_largo_por_km,
-            comision_porcentaje, comision_moto_porcentaje, comision_carro_porcentaje
+            comision_porcentaje, comision_moto_porcentaje, comision_carro_porcentaje,
+            recargo_nocturno
      FROM configuracion_tarifas WHERE id = 1`);
     if (!result.rows[0])
         return pricing_1.TARIFAS_POR_DEFECTO;
@@ -188,6 +194,7 @@ const guardarConfiguracionTarifas = async (configuracion) => {
          carro_tarifa_minima = $10, envios_moto_tarifa_minima = $11,
          envios_carro_tarifa_minima = $12, comision_porcentaje = $13,
          comision_moto_porcentaje = $13, comision_carro_porcentaje = $14,
+         recargo_nocturno = $15,
          moneda_visualizacion = 'VES', actualizado_en = CURRENT_TIMESTAMP
      WHERE id = 1
      RETURNING envios_por_km, envios_largos_por_km, viajes_corto_por_km, viajes_largo_por_km,
@@ -195,7 +202,8 @@ const guardarConfiguracionTarifas = async (configuracion) => {
                envios_carro_tarifa_minima, carro_por_km, carro_envios_por_km,
                carro_envios_largos_por_km,
                carro_viajes_corto_por_km, carro_viajes_largo_por_km,
-               comision_porcentaje, comision_moto_porcentaje, comision_carro_porcentaje`, [
+               comision_porcentaje, comision_moto_porcentaje, comision_carro_porcentaje,
+               recargo_nocturno`, [
         configuracion.enviosPorKm,
         configuracion.enviosLargosPorKm,
         configuracion.viajesLargosPorKm,
@@ -209,7 +217,8 @@ const guardarConfiguracionTarifas = async (configuracion) => {
         configuracion.enviosMotoTarifaMinima,
         configuracion.enviosCarroTarifaMinima,
         configuracion.comisionMotoPorcentaje,
-        configuracion.comisionCarroPorcentaje
+        configuracion.comisionCarroPorcentaje,
+        JSON.stringify(configuracion.recargoNocturno)
     ]);
     return convertirFila(result.rows[0]);
 };

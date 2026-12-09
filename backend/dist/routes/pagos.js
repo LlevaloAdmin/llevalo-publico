@@ -43,6 +43,7 @@ const tarifasParaCliente = (tarifas) => ({
     carroEnviosLargosPorKm: tarifas.carroEnviosLargosPorKm,
     carroViajesDesde1KmPorKm: tarifas.carroViajesDesde1KmPorKm,
     carroViajesLargosPorKm: tarifas.carroViajesLargosPorKm,
+    recargoNocturno: tarifas.recargoNocturno,
     viajesCortoPorKm: tarifas.viajesLargosPorKm,
     viajesLargoPorKm: tarifas.viajesDesde1KmPorKm,
     monedaVisualizacion: 'VES'
@@ -124,10 +125,11 @@ router.put('/admin/tarifas', auth_1.requireAdmin, rateLimits_1.adminActionRateLi
         carroViajesLargosPorKm: body.carroViajesLargosPorKm ?? body.carroPorKm,
         comisionPorcentaje: body.comisionMotoPorcentaje ?? body.comisionPorcentaje,
         comisionMotoPorcentaje: body.comisionMotoPorcentaje ?? body.comisionPorcentaje,
-        comisionCarroPorcentaje: body.comisionCarroPorcentaje ?? body.comisionPorcentaje
+        comisionCarroPorcentaje: body.comisionCarroPorcentaje ?? body.comisionPorcentaje,
+        recargoNocturno: body.recargoNocturno ?? pricing_1.RECARGO_NOCTURNO_POR_DEFECTO
     };
     if (!(0, pricing_1.esConfiguracionTarifasValida)(configuracionRecibida)) {
-        return res.status(400).json({ error: 'Revisa las tarifas y configura cada comisión entre 0 % y 100 %.' });
+        return res.status(400).json({ error: 'Revisa las tarifas, comisiones y recargos nocturnos; los porcentajes deben estar entre 0 % y 100 %.' });
     }
     try {
         const tarifas = await (0, pricingSettings_1.guardarConfiguracionTarifas)(configuracionRecibida);

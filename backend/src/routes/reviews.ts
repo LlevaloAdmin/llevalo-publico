@@ -137,6 +137,20 @@ router.get('/profile/:id', async (req: Request, res: Response): Promise<any> => 
     }
 
     const profile = result.rows[0];
+    const reviews = profile.rol === 'repartidor'
+      ? await pool.query(
+        `SELECT e.id, e.estrellas, e.creado_en, p.tipo_servicio
+         FROM evaluaciones_usuarios e
+         JOIN pedidos p ON p.id = e.pedido_id
+        WHERE e.evaluado_id = $1
+          AND e.evaluador_id = p.cliente_id
+          AND e.evaluado_id = p.repartidor_id
+          AND p.estado = 'completado'
+         ORDER BY e.creado_en DESC
+         LIMIT 10`,
+        [profileId]
+      )
+      : { rows: [] };
     const promedio = Number(profile.promedio);
     const cantidad = Number(profile.cantidad);
     res.json({
@@ -148,7 +162,8 @@ router.get('/profile/:id', async (req: Request, res: Response): Promise<any> => 
         vehiculo: profile.vehiculo || '',
         promedio,
         cantidad,
-        rango: rankForRating(promedio, cantidad)
+        rango: rankForRating(promedio, cantidad),
+        resenas: reviews.rows
       }
     });
   } catch (error) {

@@ -1,9 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ArrowUp, CornerUpLeft, CornerUpRight, Navigation, RotateCcw } from 'lucide-react';
 import { loadGoogleMaps, mensajeErrorGoogleMaps, type GoogleMapsLibraries } from './googleMaps';
 
 interface Coordenadas {
   lat: number;
   lng: number;
+}
+
+interface IndicacionNavegacion {
+  instrucciones: string;
+  maniobra: string;
+  distanciaMetros: number;
+  indicePaso: number;
 }
 
 interface MapaGoogleProps {
@@ -33,6 +41,78 @@ const distanciaEntre = (a: Coordenadas, b: Coordenadas): number => {
   const formula = Math.sin(deltaLat / 2) ** 2
     + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLng / 2) ** 2;
   return radioTierra * 2 * Math.atan2(Math.sqrt(formula), Math.sqrt(1 - formula));
+};
+
+const buscarIndicacionNavegacion = (
+  pasos: google.maps.routes.RouteLegStep[],
+  ubicacion: Coordenadas,
+  indiceActual: number
+): IndicacionNavegacion | null => {
+  let pasoMasCercano = -1;
+  let segmentoMasCercano = -1;
+  let proyeccionMasCercana: Coordenadas | null = null;
+  let distanciaMasCercana = Number.POSITIVE_INFINITY;
+  const metrosPorLatitud = 111_320;
+  const metrosPorLongitud = metrosPorLatitud * Math.cos(ubicacion.lat * Math.PI / 180);
+
+  for (let indicePaso = Math.max(0, indiceActual); indicePaso < pasos.length; indicePaso += 1) {
+    const puntos = pasos[indicePaso].path;
+    if (puntos.length === 0) continue;
+    for (let indicePunto = 0; indicePunto < Math.max(1, puntos.length - 1); indicePunto += 1) {
+      const inicio = puntos[indicePunto];
+      const fin = puntos[Math.min(indicePunto + 1, puntos.length - 1)];
+      const ax = (inicio.lng - ubicacion.lng) * metrosPorLongitud;
+      const ay = (inicio.lat - ubicacion.lat) * metrosPorLatitud;
+      const bx = (fin.lng - ubicacion.lng) * metrosPorLongitud;
+      const by = (fin.lat - ubicacion.lat) * metrosPorLatitud;
+      const segmentoX = bx - ax;
+      const segmentoY = by - ay;
+      const longitudAlCuadrado = segmentoX * segmentoX + segmentoY * segmentoY;
+      const fraccion = longitudAlCuadrado === 0
+        ? 0
+        : Math.max(0, Math.min(1, -(ax * segmentoX + ay * segmentoY) / longitudAlCuadrado));
+      const proyeccion = {
+        lat: inicio.lat + (fin.lat - inicio.lat) * fraccion,
+        lng: inicio.lng + (fin.lng - inicio.lng) * fraccion
+      };
+      const distancia = Math.hypot(ax + fraccion * segmentoX, ay + fraccion * segmentoY);
+      if (distancia < distanciaMasCercana) {
+        distanciaMasCercana = distancia;
+        pasoMasCercano = indicePaso;
+        segmentoMasCercano = indicePunto;
+        proyeccionMasCercana = proyeccion;
+      }
+    }
+  }
+
+  if (pasoMasCercano < 0 || segmentoMasCercano < 0 || !proyeccionMasCercana) return null;
+  const paso = pasos[pasoMasCercano];
+  const puntos = paso.path;
+  let distanciaRestante = puntos.length === 1
+    ? distanciaMasCercana
+    : distanciaMasCercana + distanciaEntre(proyeccionMasCercana, {
+      lat: puntos[segmentoMasCercano + 1].lat,
+      lng: puntos[segmentoMasCercano + 1].lng
+    });
+  for (let indicePunto = segmentoMasCercano + 2; indicePunto < puntos.length; indicePunto += 1) {
+    const anterior = puntos[indicePunto - 1];
+    const actual = puntos[indicePunto];
+    distanciaRestante += distanciaEntre(
+      { lat: anterior.lat, lng: anterior.lng },
+      { lat: actual.lat, lng: actual.lng }
+    );
+  }
+
+  const instrucciones = (paso.instructions || 'Sigue la ruta')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return {
+    instrucciones,
+    maniobra: paso.maneuver || 'STRAIGHT',
+    distanciaMetros: distanciaRestante,
+    indicePaso: pasoMasCercano
+  };
 };
 
 const crearIcono = (color: string, radio: number): google.maps.Symbol => ({
@@ -73,6 +153,8 @@ export default function MapaGoogle({
   const onErrorRutaRef = useRef(onErrorRuta);
   const routeRequestKeyRef = useRef<string | null>(null);
   const routeCoordinatesRef = useRef<Coordenadas[]>([]);
+  const routeStepsRef = useRef<google.maps.routes.RouteLegStep[]>([]);
+  const navigationStepIndexRef = useRef(0);
   const routeRequestRef = useRef<((
     routeKey: string,
     origen: Coordenadas,
@@ -86,6 +168,7 @@ export default function MapaGoogle({
   const opcionesInicialesRef = useRef({ mini, interactivo });
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState('');
+  const [indicacionNavegacion, setIndicacionNavegacion] = useState<IndicacionNavegacion | null>(null);
 
   useEffect(() => {
     onMapClickRef.current = onMapClick;
@@ -221,6 +304,11 @@ export default function MapaGoogle({
     if (!mostrarRuta || !coordsOrigen || !coordsDestino) {
       routeRequestKeyRef.current = null;
       routeCoordinatesRef.current = [];
+      routeStepsRef.current = [];
+      navigationStepIndexRef.current = 0;
+      // The route overlay must clear when its external route inputs disappear.
+      // oxlint-disable-next-line react/set-state-in-effect
+      setIndicacionNavegacion(null);
       rutaActual?.setPath([]);
       return;
     }
@@ -243,13 +331,26 @@ export default function MapaGoogle({
           region: 'VE',
           language: 'es',
           routingPreference: 'TRAFFIC_UNAWARE',
-          polylineQuality: 'OVERVIEW',
-          fields: ['path', 'distanceMeters', 'durationMillis', 'viewport']
+          polylineQuality: navegacionActiva ? 'HIGH_QUALITY' : 'OVERVIEW',
+          fields: navegacionActiva
+            ? [
+              'path',
+              'distanceMeters',
+              'durationMillis',
+              'viewport',
+              'legs.steps.path',
+              'legs.steps.instructions',
+              'legs.steps.maneuver'
+            ]
+            : ['path', 'distanceMeters', 'durationMillis', 'viewport']
         });
         if (routeRequestKeyRef.current !== key) return;
         const route = response.routes?.[0];
         if (!route?.path?.length || !route.distanceMeters || !route.durationMillis) {
           routeCoordinatesRef.current = [];
+          routeStepsRef.current = [];
+          navigationStepIndexRef.current = 0;
+          setIndicacionNavegacion(null);
           rutaActual?.setPath([]);
           onErrorRutaRef.current?.('Google no encontró una ruta transitable entre esos puntos. Ajusta las ubicaciones.');
           return;
@@ -257,6 +358,11 @@ export default function MapaGoogle({
 
         const path = route.path.map(point => ({ lat: point.lat, lng: point.lng }));
         routeCoordinatesRef.current = path;
+        routeStepsRef.current = route.legs?.flatMap(leg => leg.steps) ?? [];
+        navigationStepIndexRef.current = 0;
+        setIndicacionNavegacion(navegacionActiva && coordsUsuarioRef.current
+          ? buscarIndicacionNavegacion(routeStepsRef.current, coordsUsuarioRef.current, 0)
+          : null);
         rutaActual?.setPath(path);
         if (onRutaCalculadaRef.current && !mini) {
           onRutaCalculadaRef.current(
@@ -278,6 +384,9 @@ export default function MapaGoogle({
     if (routeRequestKeyRef.current !== routeKey) {
       routeRequestKeyRef.current = routeKey;
       routeCoordinatesRef.current = [];
+      routeStepsRef.current = [];
+      navigationStepIndexRef.current = 0;
+      setIndicacionNavegacion(null);
       rutaActual?.setPath([]);
       const routeStart = navegacionActiva && coordsUsuario ? coordsUsuario : coordsOrigen;
       void calculateRoute(routeKey, routeStart, coordsDestino);
@@ -300,6 +409,20 @@ export default function MapaGoogle({
     ubicacionBaseSeguimientoRef.current = coordsUsuario;
     map.panTo(coordsUsuario);
   }, [coordsUsuario, mapReady, seguirUsuario]);
+
+  useEffect(() => {
+    if (!navegacionActiva || !coordsUsuario || routeStepsRef.current.length === 0) {
+      setIndicacionNavegacion(null);
+      return;
+    }
+    const indicacion = buscarIndicacionNavegacion(
+      routeStepsRef.current,
+      coordsUsuario,
+      navigationStepIndexRef.current
+    );
+    if (indicacion) navigationStepIndexRef.current = indicacion.indicePaso;
+    setIndicacionNavegacion(indicacion);
+  }, [coordsUsuario, navegacionActiva]);
 
   useEffect(() => {
     const ubicacion = coordsUsuarioRef.current;
@@ -347,9 +470,42 @@ export default function MapaGoogle({
     map.setOptions({ draggableCursor: modoSeleccion ? 'crosshair' : null });
   }, [mapReady, modoSeleccion]);
 
+  const maniobra = indicacionNavegacion?.maniobra.toUpperCase() ?? '';
+  const IconoManiobra = maniobra.includes('UTURN')
+    ? RotateCcw
+    : maniobra.includes('LEFT')
+      ? CornerUpLeft
+      : maniobra.includes('RIGHT')
+        ? CornerUpRight
+        : maniobra.includes('STRAIGHT')
+          ? ArrowUp
+          : Navigation;
+  const distanciaHastaGiro = indicacionNavegacion
+    ? indicacionNavegacion.distanciaMetros >= 1000
+      ? `${(indicacionNavegacion.distanciaMetros / 1000).toFixed(1)} km`
+      : `${Math.max(0, Math.round(indicacionNavegacion.distanciaMetros))} m`
+    : null;
+
   return (
     <div className={`google-map relative h-full w-full overflow-hidden rounded-3xl ${mini ? 'shadow-inner' : `shadow-md border ${darkMode ? 'border-slate-700' : 'border-orange-100'}`}`}>
       <div ref={mapContainer} className="h-full w-full" />
+      {navegacionActiva && (
+        <div role="status" className={`absolute inset-x-3 bottom-3 z-10 rounded-2xl border p-3 shadow-lg backdrop-blur-md ${darkMode ? 'border-slate-700 bg-slate-900/95 text-white' : 'border-white/80 bg-white/95 text-slate-900'}`}>
+          {indicacionNavegacion && distanciaHastaGiro ? (
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FF5722] text-white">
+                <IconoManiobra size={22} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[10px] font-black uppercase tracking-wide text-[#FF5722]">Próxima indicación · {distanciaHastaGiro}</p>
+                <p className="mt-0.5 text-sm font-bold leading-snug">{indicacionNavegacion.instrucciones}</p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-300">Cargando indicaciones giro a giro…</p>
+          )}
+        </div>
+      )}
       {mapError && (
         <div role="alert" className="absolute inset-x-3 top-3 z-10 rounded-xl border border-amber-300 bg-amber-50/95 p-3 text-xs font-medium text-amber-900 shadow">
           No se pudo cargar Google Maps: {mapError}

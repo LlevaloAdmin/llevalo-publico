@@ -621,6 +621,7 @@ temporizadorExpiraciones.unref();
 router.post('/', requireRole('cliente'), async (req: Request, res: Response): Promise<any> => {
   const authUser = req.authUser;
   if (!authUser) return res.status(401).json({ error: 'Sesión inválida.' });
+  const fechaSolicitud = new Date();
 
   const {
     cliente_foto, tipo_servicio, descripcion,
@@ -661,7 +662,7 @@ router.post('/', requireRole('cliente'), async (req: Request, res: Response): Pr
     return res.status(503).json({ error: 'No se pudieron cargar las tarifas actuales.' });
   }
   const tipoVehiculoCalculado = tipoVehiculo ?? 'moto';
-  const montoCalculado = calcularTarifa(tipo_servicio, distancia, tarifas, tipoVehiculoCalculado);
+  const montoCalculado = calcularTarifa(tipo_servicio, distancia, tarifas, tipoVehiculoCalculado, fechaSolicitud);
   const comisionPorcentaje = comisionPorTipoVehiculo(tipoVehiculoCalculado, tarifas);
   const gananciaRepartidor = calcularGananciaRepartidor(montoCalculado, comisionPorcentaje);
 

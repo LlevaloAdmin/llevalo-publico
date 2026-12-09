@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, Bike, MapPin, ArrowLeft, ArrowRight, Camera, ImagePlus, Mic, MicOff, User, Eye, EyeOff, Clock, Send, Power, Star, Sun, Moon, Monitor, DollarSign, XCircle, Navigation, CheckCircle2, Circle, Package, ShoppingBag, CarFront, LogOut, Users, UserRound, ChevronDown, Bell, BellOff, Building2 } from 'lucide-react';
+import { Activity, Bike, MapPin, ArrowLeft, ArrowRight, Camera, ImagePlus, Mic, MicOff, User, Eye, EyeOff, Clock, Send, Power, Star, Sun, Moon, Monitor, DollarSign, XCircle, Navigation, CheckCircle2, Circle, Package, ShoppingBag, CarFront, LogOut, Users, UserRound, ChevronDown, Bell, BellOff, Building2, Award, Crown, Gem, Medal, Sparkles, Trophy } from 'lucide-react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
@@ -171,6 +171,12 @@ interface PerfilPublico {
   promedio: number;
   cantidad: number;
   rango: string;
+  resenas: Array<{
+    id: number;
+    estrellas: number;
+    tipo_servicio: string;
+    creado_en: string;
+  }>;
 }
 
 interface ResumenCalificaciones {
@@ -521,6 +527,10 @@ interface ConfiguracionTarifas {
   comisionPorcentaje?: number;
   comisionMotoPorcentaje?: number;
   comisionCarroPorcentaje?: number;
+  recargoNocturno: {
+    envios: { moto: number; carro: number };
+    viajes: { moto: number; carro: number };
+  };
 }
 
 interface TasasCambio {
@@ -600,6 +610,23 @@ const convertirDolares = (monto: number, tasas: TasasCambio) =>
 
 const formatoMoneda = (monto: number) =>
   `Bs. ${monto.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const aparienciaRango = (rango: string) => {
+  switch (rango) {
+    case 'Diamante':
+      return { Icono: Gem, clases: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300' };
+    case 'Platino':
+      return { Icono: Crown, clases: 'border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300' };
+    case 'Oro':
+      return { Icono: Trophy, clases: 'border-yellow-200 bg-yellow-50 text-yellow-700 dark:border-yellow-900 dark:bg-yellow-950/40 dark:text-yellow-300' };
+    case 'Plata':
+      return { Icono: Award, clases: 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200' };
+    case 'Bronce':
+      return { Icono: Medal, clases: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300' };
+    default:
+      return { Icono: Sparkles, clases: 'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300' };
+  }
+};
 
 const crearParametrosBusquedaAdmin = (
   modo: ModoBusquedaAdmin,
@@ -922,9 +949,14 @@ export default function App() {
     carroPorKm: 0.75,
     comisionPorcentaje: 0,
     comisionMotoPorcentaje: 0,
-    comisionCarroPorcentaje: 0
+    comisionCarroPorcentaje: 0,
+    recargoNocturno: {
+      envios: { moto: 30, carro: 30 },
+      viajes: { moto: 30, carro: 30 }
+    }
   });
 
+  const [horaActual, setHoraActual] = useState(horaInicial);
   const tramoLargoDesdeKm = configuracionTarifas?.viajesLargosDesdeKm ?? 25;
   const costoPorKm = tipoVehiculoSolicitud === 'carro'
     ? serviceType === 'viajes'
@@ -948,10 +980,18 @@ export default function App() {
     : tipoVehiculoSolicitud === 'carro'
       ? configuracionTarifas?.enviosCarroTarifaMinima ?? configuracionTarifas?.tarifaMinima ?? 1.5
       : configuracionTarifas?.enviosMotoTarifaMinima ?? configuracionTarifas?.tarifaMinima ?? 1.5;
+  const horaLocalCaracas = Number(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Caracas',
+    hour: '2-digit',
+    hourCycle: 'h23'
+  }).format(new Date(horaActual)));
+  const recargoNocturnoActivo = horaLocalCaracas >= 0 && horaLocalCaracas < 6;
+  const porcentajeRecargoNocturno = configuracionTarifas?.recargoNocturno?.[serviceType]?.[tipoVehiculoSolicitud] ?? 30;
+  const tarifaBase = serviceType === 'viajes' && distanciaKm < 1
+    ? tarifaMinima
+    : Math.max(tarifaMinima, distanciaKm * costoPorKm);
   const tarifaTotal = rutaCompletaLista
-    ? (serviceType === 'viajes' && distanciaKm < 1
-      ? tarifaMinima
-      : Math.max(tarifaMinima, distanciaKm * costoPorKm)).toFixed(2)
+    ? (tarifaBase * (recargoNocturnoActivo ? 1 + porcentajeRecargoNocturno / 100 : 1)).toFixed(2)
     : '0.00';
   const tarifaUsd = Number(tarifaTotal);
   const tarifaEnBolivares = tasasCambio
@@ -980,6 +1020,8 @@ export default function App() {
   };
 
   const [pedidosReales, setPedidosReales] = useState<PedidoReal[]>([]);
+  const [pedidoFinalizadoAnimacion, setPedidoFinalizadoAnimacion] = useState<PedidoReal | null>(null);
+  const estadosAnterioresPedidosRef = useRef(new Map<number, PedidoReal['estado']>());
   const [historialTrabajosRepartidor, setHistorialTrabajosRepartidor] = useState<PedidoHistorialRepartidor[]>([]);
   const [cursorHistorialRepartidor, setCursorHistorialRepartidor] = useState<string | null>(null);
   const [cargandoHistorialRepartidor, setCargandoHistorialRepartidor] = useState(false);
@@ -1012,7 +1054,7 @@ export default function App() {
   const [cargandoConfiguracionPago, setCargandoConfiguracionPago] = useState(false);
   const [errorPago, setErrorPago] = useState('');
   const [cargandoBilletera, setCargandoBilletera] = useState(false);
-  const [montoRecargaUsd, setMontoRecargaUsd] = useState('5');
+  const [montoRecargaUsd, setMontoRecargaUsd] = useState('1');
   const [referenciaRecarga, setReferenciaRecarga] = useState('');
   const [enviandoRecarga, setEnviandoRecarga] = useState(false);
   const [errorBilletera, setErrorBilletera] = useState('');
@@ -1030,7 +1072,6 @@ export default function App() {
   const [mensajeAdmin, setMensajeAdmin] = useState('');
   const [configPagoAdmin, setConfigPagoAdmin] = useState({ banco: '', telefono: '', cedula: '', titular: '' });
   const [configBinanceAdmin, setConfigBinanceAdmin] = useState({ payId: '', email: '', qrUrl: '' });
-  const [horaActual, setHoraActual] = useState(horaInicial);
   const usuarioId = usuario?.id;
   const anunciosApiEndpoint = `${API_URL}/api/anuncios`;
 
@@ -1311,6 +1352,30 @@ export default function App() {
     const intervalo = setInterval(sincronizarDatos, 3000);
     return () => clearInterval(intervalo);
   }, [repartidorOnline, sincronizarDatos, usuario]);
+
+  useEffect(() => {
+    let pedidoFinalizado: PedidoReal | null = null;
+    for (const pedido of pedidosReales) {
+      const estadoAnterior = estadosAnterioresPedidosRef.current.get(pedido.id);
+      if (estadoAnterior && estadoAnterior !== 'completado' && pedido.estado === 'completado'
+        && (pedido.cliente_id === usuario?.id || pedido.repartidor_id === usuario?.id)) {
+        pedidoFinalizado = pedido;
+        break;
+      }
+    }
+    const estadosActuales = new Map<number, PedidoReal['estado']>();
+    for (const pedido of pedidosReales) estadosActuales.set(pedido.id, pedido.estado);
+    estadosAnterioresPedidosRef.current = estadosActuales;
+    // This transition is driven by order states received from the server poll.
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (pedidoFinalizado) setPedidoFinalizadoAnimacion(pedidoFinalizado);
+  }, [pedidosReales, usuario?.id]);
+
+  useEffect(() => {
+    if (!pedidoFinalizadoAnimacion) return;
+    const timer = window.setTimeout(() => setPedidoFinalizadoAnimacion(null), 7000);
+    return () => window.clearTimeout(timer);
+  }, [pedidoFinalizadoAnimacion]);
 
   useEffect(() => {
     if (!usuarioId) return;
@@ -1869,6 +1934,9 @@ export default function App() {
       if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo cargar la billetera'));
       const data: BilleteraRepartidor = await response.json();
       setBilleteraRepartidor(data);
+      setMontoRecargaUsd(actual => Number(actual) < data.minimoRecargaUsd
+        ? data.minimoRecargaUsd.toFixed(2)
+        : actual);
       setErrorBilletera('');
     } catch (error) {
       setErrorBilletera(error instanceof Error ? error.message : 'No se pudo cargar la billetera.');
@@ -2175,7 +2243,7 @@ export default function App() {
   const enviarRecargaBilletera = async (event: React.FormEvent) => {
     event.preventDefault();
     const montoUsd = Number(montoRecargaUsd);
-    const minimoRecargaUsd = billeteraRepartidor?.minimoRecargaUsd ?? 5;
+    const minimoRecargaUsd = billeteraRepartidor?.minimoRecargaUsd ?? 1;
     if (!Number.isFinite(montoUsd) || montoUsd < minimoRecargaUsd || !/^\d{1,10}$/.test(referenciaRecarga.trim())) {
       setErrorBilletera(`La recarga mínima es $${minimoRecargaUsd.toFixed(2)} USD. Escribe una referencia válida de Pago Móvil.`);
       return;
@@ -5043,6 +5111,11 @@ export default function App() {
                         <div className="flex flex-wrap items-baseline justify-end gap-x-2 text-right">
                           {tarifaEnBolivares && <p className="text-sm font-black text-[#FF5722]">{tarifaEnBolivares}</p>}
                           <p className="text-[10px] text-slate-500">${tarifaUsd.toFixed(2)} USD</p>
+                          {recargoNocturnoActivo && (
+                            <p className="w-full text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                              Incluye recargo nocturno de {porcentajeRecargoNocturno}% (00:00–06:00, hora de Venezuela)
+                            </p>
+                          )}
                         </div>
                       </div>
                       )}
@@ -5441,14 +5514,14 @@ export default function App() {
         {/* --- VISTA REPARTIDOR --- */}
         {activeTab === 'repartidor' && usuario?.rol === 'repartidor' && (
           <div className="space-y-6 py-4">
-            <section className={`space-y-4 rounded-3xl border p-4 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900/90 text-white' : 'border-orange-100 bg-white'}`}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
+            <section className={`space-y-3 rounded-2xl border p-3 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900/90 text-white' : 'border-orange-100 bg-white'}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#FF5722]">Billetera del repartidor</p>
-                  <h2 className={`mt-1 text-xl font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Saldo y comisiones</h2>
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-[#FF5722]">Billetera</p>
+                  <h2 className={`text-base font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Saldo y comisiones</h2>
                 </div>
                 {billeteraRepartidor && (
-                  <span className={`rounded-full px-3 py-1.5 text-[11px] font-bold ${billeteraRepartidor.bloqueado ? 'bg-red-500/10 text-red-600 dark:text-red-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}>
+                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${billeteraRepartidor.bloqueado ? 'bg-red-500/10 text-red-600 dark:text-red-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}>
                     {billeteraRepartidor.bloqueado ? 'Nuevos trabajos bloqueados' : 'Cuenta habilitada'}
                   </span>
                 )}
@@ -5458,28 +5531,23 @@ export default function App() {
                 <p className="text-xs text-slate-500">Cargando billetera…</p>
               ) : billeteraRepartidor ? (
                 <>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <div className={`rounded-2xl p-4 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className={`rounded-xl p-3 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
                       <p className="text-[10px] font-bold uppercase text-slate-500">{billeteraRepartidor.saldoUsd < 0 ? 'Deuda actual' : 'Saldo disponible'}</p>
-                      <p className={`mt-1 text-lg font-black ${billeteraRepartidor.saldoUsd < 0 ? 'text-amber-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                      <p className={`mt-0.5 text-base font-black ${billeteraRepartidor.saldoUsd < 0 ? 'text-amber-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
                         ${Math.abs(billeteraRepartidor.saldoUsd).toFixed(2)} USD
                       </p>
-                      <p className="text-xs text-slate-500">{formatoMoneda(Math.abs(billeteraRepartidor.saldoUsd) * billeteraRepartidor.tasaBcv)}</p>
+                      <p className="text-[10px] text-slate-500">{formatoMoneda(Math.abs(billeteraRepartidor.saldoUsd) * billeteraRepartidor.tasaBcv)}</p>
                     </div>
-                    <div className={`rounded-2xl p-4 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                    <div className={`rounded-xl p-3 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
                       <p className="text-[10px] font-bold uppercase text-slate-500">Límite de deuda</p>
-                      <p className="mt-1 text-lg font-black">${billeteraRepartidor.limiteDeudaUsd.toFixed(2)} USD</p>
-                      <p className="text-xs text-slate-500">{formatoMoneda(billeteraRepartidor.limiteDeudaUsd * billeteraRepartidor.tasaBcv)}</p>
-                    </div>
-                    <div className={`rounded-2xl p-4 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
-                      <p className="text-[10px] font-bold uppercase text-slate-500">Recarga mínima</p>
-                      <p className="mt-1 text-lg font-black">${billeteraRepartidor.minimoRecargaUsd.toFixed(2)} USD</p>
-                      <p className="text-xs text-slate-500">{formatoMoneda(billeteraRepartidor.minimoRecargaUsd * billeteraRepartidor.tasaBcv)}</p>
+                      <p className="mt-0.5 text-base font-black">${billeteraRepartidor.limiteDeudaUsd.toFixed(2)} USD</p>
+                      <p className="text-[10px] text-slate-500">{formatoMoneda(billeteraRepartidor.limiteDeudaUsd * billeteraRepartidor.tasaBcv)}</p>
                     </div>
                   </div>
 
                   {billeteraRepartidor.bloqueado && (
-                    <p role="alert" className={`rounded-2xl border p-3 text-xs font-semibold ${darkMode ? 'border-red-900 bg-red-950/30 text-red-200' : 'border-red-200 bg-red-50 text-red-800'}`}>
+                    <p role="alert" className={`rounded-xl border p-2.5 text-[11px] font-semibold ${darkMode ? 'border-red-900 bg-red-950/30 text-red-200' : 'border-red-200 bg-red-50 text-red-800'}`}>
                       Alcanzaste el límite de deuda. No podrás recibir nuevos trabajos hasta que una recarga sea aprobada. Los servicios que ya tienes asignados no se afectan.
                     </p>
                   )}
@@ -5488,19 +5556,19 @@ export default function App() {
                   )}
 
                   {billeteraRepartidor.recargaPendiente ? (
-                    <div className={`space-y-1 rounded-2xl border p-4 text-xs ${darkMode ? 'border-amber-900 bg-amber-950/20 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
+                    <div className={`space-y-1 rounded-xl border p-3 text-[11px] ${darkMode ? 'border-amber-900 bg-amber-950/20 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
                       <p className="font-black">Recarga pendiente de revisión</p>
                       <p>${Number(billeteraRepartidor.recargaPendiente.monto_usd).toFixed(2)} USD · {formatoMoneda(Number(billeteraRepartidor.recargaPendiente.monto_bs))}</p>
                       <p>Referencia {billeteraRepartidor.recargaPendiente.referencia} · enviada {new Date(billeteraRepartidor.recargaPendiente.creado_en).toLocaleString('es-VE')}</p>
                     </div>
                   ) : (
-                    <form onSubmit={enviarRecargaBilletera} className={`grid gap-3 rounded-2xl border p-4 md:grid-cols-2 ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-100 bg-slate-50'}`}>
+                    <form onSubmit={enviarRecargaBilletera} className={`grid gap-2.5 rounded-2xl border p-3 md:grid-cols-2 ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-100 bg-slate-50'}`}>
                       <div className="md:col-span-2">
-                        <h3 className="text-sm font-black">Recargar por Pago Móvil</h3>
-                        <p className="mt-1 text-[11px] text-slate-500">Transfiere primero y envía el monto y la referencia para que administración revise el pago.</p>
+                        <h3 className="text-xs font-black">Recargar por Pago Móvil</h3>
+                        <p className="mt-0.5 text-[10px] text-slate-500">Transfiere y envía el monto y la referencia para revisión.</p>
                       </div>
                       {billeteraRepartidor.pagoMovil ? (
-                        <div className={`space-y-1 rounded-xl p-3 text-[11px] ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
+                        <div className={`grid grid-cols-2 gap-x-3 gap-y-1 rounded-xl p-2.5 text-[10px] ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
                           <p><strong>Banco:</strong> {billeteraRepartidor.pagoMovil.banco}</p>
                           <p><strong>Teléfono:</strong> {billeteraRepartidor.pagoMovil.telefono}</p>
                           <p><strong>Cédula/RIF:</strong> {billeteraRepartidor.pagoMovil.cedula}</p>
@@ -5509,18 +5577,18 @@ export default function App() {
                       ) : (
                         <p className="rounded-xl bg-amber-50 p-3 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">Los datos de Pago Móvil aún no están configurados. Contacta a administración.</p>
                       )}
-                      <div className="space-y-3">
-                        <label className="block text-[11px] font-bold">
-                          Monto en USD (mínimo ${billeteraRepartidor.minimoRecargaUsd.toFixed(2)})
-                          <input type="number" min={billeteraRepartidor.minimoRecargaUsd} max="10000" step="0.01" required value={montoRecargaUsd} onChange={event => setMontoRecargaUsd(event.target.value)} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
-                          <span className="mt-1 block font-normal text-slate-500">Equivale a {formatoMoneda((Number(montoRecargaUsd) || 0) * billeteraRepartidor.tasaBcv)}</span>
+                      <div className="space-y-2">
+                        <label className="block text-[10px] font-bold">
+                          {billeteraRepartidor.bloqueado ? 'Pago total para desbloquear' : 'Monto de recarga'}
+                          <input type="number" min={billeteraRepartidor.minimoRecargaUsd} max="99999999.99" step="0.01" required value={montoRecargaUsd} onChange={event => setMontoRecargaUsd(event.target.value)} className={`mt-1 w-full rounded-lg border px-2.5 py-2 text-xs ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
+                          <span className="mt-0.5 block font-normal text-slate-500">Mínimo ${billeteraRepartidor.minimoRecargaUsd.toFixed(2)} USD · {formatoMoneda(billeteraRepartidor.minimoRecargaUsd * billeteraRepartidor.tasaBcv)}</span>
                         </label>
-                        <label className="block text-[11px] font-bold">
+                        <label className="block text-[10px] font-bold">
                           Referencia de Pago Móvil
-                          <input type="text" inputMode="numeric" pattern="[0-9]{1,10}" maxLength={10} required value={referenciaRecarga} onChange={event => setReferenciaRecarga(event.target.value.replace(/\D/g, '').slice(0, 10))} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
+                          <input type="text" inputMode="numeric" pattern="[0-9]{1,10}" maxLength={10} required value={referenciaRecarga} onChange={event => setReferenciaRecarga(event.target.value.replace(/\D/g, '').slice(0, 10))} className={`mt-1 w-full rounded-lg border px-2.5 py-2 text-xs ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
                         </label>
                       </div>
-                      <button type="submit" disabled={enviandoRecarga || !billeteraRepartidor.pagoMovil} className="rounded-xl bg-[#FF5722] px-4 py-3 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 md:col-span-2">
+                      <button type="submit" disabled={enviandoRecarga || !billeteraRepartidor.pagoMovil} className="rounded-xl bg-[#FF5722] px-3 py-2.5 text-[11px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 md:col-span-2">
                         {enviandoRecarga ? 'Enviando…' : 'Enviar recarga para revisión'}
                       </button>
                     </form>
@@ -5862,13 +5930,24 @@ export default function App() {
                     <h2 className="text-2xl font-black">{usuario.nombre}</h2>
                     <span className="mt-2 inline-flex rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold capitalize">{usuario.rol === 'repartidor' ? 'Repartidor' : 'Cliente'}</span>
                     {resumenCalificaciones && (
-                      <p className="mt-2 flex items-center justify-center gap-1.5 text-xs font-bold sm:justify-start">
-                        <Star size={14} fill="currentColor" />
-                        {resumenCalificaciones.perfil.cantidad > 0
-                          ? `${resumenCalificaciones.perfil.promedio.toFixed(2)} · ${resumenCalificaciones.perfil.cantidad} reseñas`
-                          : 'Aún sin reseñas'}
-                        <span className="rounded-full bg-white/20 px-2 py-0.5">{resumenCalificaciones.perfil.rango}</span>
-                      </p>
+                      <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs font-bold sm:justify-start">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Star size={14} fill="currentColor" />
+                          {resumenCalificaciones.perfil.cantidad > 0
+                            ? `${resumenCalificaciones.perfil.promedio.toFixed(2)} · ${resumenCalificaciones.perfil.cantidad} reseñas`
+                            : 'Aún sin reseñas'}
+                        </span>
+                        {(() => {
+                          const rango = aparienciaRango(resumenCalificaciones.perfil.rango);
+                          const IconoRango = rango.Icono;
+                          return (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-white/30 bg-white/15 px-2 py-1 text-[10px]">
+                              <IconoRango size={13} />
+                              {resumenCalificaciones.perfil.rango}
+                            </span>
+                          );
+                        })()}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -6520,7 +6599,7 @@ export default function App() {
             )}
             {seccionAdmin === 'tarifas' && (
             <AdminAccordion
-              title="Tarifas por tipo de vehículo"
+              title="Tarifas, recargos y comisión"
               darkMode={darkMode}
               badge={tasasCambio ? <span className="text-xs font-bold text-[#FF5722]">Dólar BCV · {formatoMoneda(tasasCambio.bolivaresPorDolar)}</span> : undefined}
             >
@@ -6590,6 +6669,48 @@ export default function App() {
                     </div>
                   </fieldset>
                 ))}
+                <fieldset className={`rounded-2xl border p-4 sm:col-span-2 ${darkMode ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200 bg-slate-50/70'}`}>
+                  <legend className={`px-2 text-sm font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Recargo nocturno</legend>
+                  <p className="mb-3 text-[11px] text-slate-500">
+                    Se aplica entre las 00:00 y las 06:00, hora de Venezuela. El porcentaje se fija al solicitar el servicio y no cambia después.
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {(['envios', 'viajes'] as const).map(servicio => (
+                      <div key={servicio} className={`rounded-xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-900/70' : 'border-slate-200 bg-white'}`}>
+                        <p className="mb-2 text-xs font-black">{servicio === 'envios' ? 'Envíos' : 'Viajes'}</p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {(['moto', 'carro'] as const).map(vehiculo => (
+                            <label key={vehiculo} className="text-[11px] font-semibold">
+                              {vehiculo === 'moto' ? 'Moto (%)' : 'Carro (%)'}
+                              <input
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="0.1"
+                                required
+                                value={configuracionTarifasAdmin.recargoNocturno[servicio][vehiculo]}
+                                onChange={event => {
+                                  const porcentaje = Number(event.target.value);
+                                  setConfiguracionTarifasAdmin(current => ({
+                                    ...current,
+                                    recargoNocturno: {
+                                      ...current.recargoNocturno,
+                                      [servicio]: {
+                                        ...current.recargoNocturno[servicio],
+                                        [vehiculo]: porcentaje
+                                      }
+                                    }
+                                  }));
+                                }}
+                                className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </fieldset>
                 <div className={`rounded-xl border p-3 text-[11px] sm:col-span-2 ${darkMode ? 'border-slate-800 bg-slate-950/60 text-slate-300' : 'border-slate-100 bg-slate-50 text-slate-600'}`}>
                   {tasasCambio && configuracionTarifas && (
                     <p className="text-sm font-bold">1 USD = {formatoMoneda(convertirDolares(1, tasasCambio))} <span className="text-[10px] font-normal text-slate-500">· Tasa BCV actualizada {new Date(tasasCambio.actualizadoEn).toLocaleString('es-VE')}</span></p>
@@ -6906,18 +7027,42 @@ export default function App() {
                   </div>
                 </div>
                 <div className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-100 bg-slate-50'}`}>
+                  {(() => {
+                    const rango = aparienciaRango(perfilPublico.rango);
+                    const IconoRango = rango.Icono;
+                    return (
                   <div className="flex items-center gap-2 text-amber-500">
                     <Star size={18} fill="currentColor" />
                     <span className="text-lg font-black">
                       {perfilPublico.cantidad > 0 ? perfilPublico.promedio.toFixed(2) : 'Nuevo'}
                     </span>
-                    <span className={`rounded-full px-2.5 py-1 text-[10px] font-black ${darkMode ? 'bg-slate-700 text-slate-100' : 'bg-white text-slate-700'}`}>{perfilPublico.rango}</span>
+                    <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-black ${rango.clases}`}>
+                      <IconoRango size={13} /> {perfilPublico.rango}
+                    </span>
                   </div>
+                    );
+                  })()}
                   <p className="mt-1 text-[11px] text-slate-500">{perfilPublico.cantidad} {perfilPublico.cantidad === 1 ? 'calificación' : 'calificaciones'}</p>
                 </div>
                 {perfilPublico.rol === 'repartidor' && (
-                  <div className="space-y-2 text-xs">
-                    <p><strong>Vehículo:</strong> {perfilPublico.vehiculo || 'No registrado'}</p>
+                  <div className="space-y-3">
+                    <p className="text-xs"><strong>Vehículo:</strong> {perfilPublico.vehiculo || 'No registrado'}</p>
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-black">Reseñas recientes</h3>
+                      {perfilPublico.resenas.length === 0 ? (
+                        <p className="rounded-xl bg-slate-50 p-3 text-[11px] text-slate-500 dark:bg-slate-900">Este repartidor aún no tiene reseñas.</p>
+                      ) : perfilPublico.resenas.map(resena => (
+                        <article key={resena.id} className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-100 bg-slate-50'}`}>
+                          <div>
+                            <p className="text-[11px] font-bold">Cliente verificado · {etiquetaTipoServicio(resena.tipo_servicio)}</p>
+                            <p className="mt-0.5 text-[10px] text-slate-500">{new Date(resena.creado_en).toLocaleDateString('es-VE')}</p>
+                          </div>
+                          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-black text-amber-500">
+                            <Star size={13} fill="currentColor" /> {resena.estrellas}/5
+                          </span>
+                        </article>
+                      ))}
+                    </div>
                   </div>
                 )}
               </>
@@ -6992,6 +7137,28 @@ export default function App() {
             )}
           </div>
         </div>
+      )}
+      {pedidoFinalizadoAnimacion && createPortal(
+        <div className="fixed inset-0 z-[130] grid place-items-center bg-slate-950/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="service-completed-title">
+          <div className={`relative w-full max-w-sm overflow-hidden rounded-[2rem] border p-7 text-center shadow-2xl ${darkMode ? 'border-slate-700 bg-slate-900 text-white' : 'border-emerald-100 bg-white text-slate-900'}`}>
+            <Sparkles size={24} className="absolute left-7 top-8 animate-pulse text-amber-400" />
+            <Sparkles size={20} className="absolute right-8 top-12 animate-pulse text-[#FF5722]" />
+            <div className="mx-auto flex h-20 w-20 animate-bounce items-center justify-center rounded-full bg-emerald-100 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300">
+              <CheckCircle2 size={48} strokeWidth={2.5} />
+            </div>
+            <p className="mt-5 text-[10px] font-black uppercase tracking-[0.18em] text-emerald-600 dark:text-emerald-400">Servicio completado</p>
+            <h2 id="service-completed-title" className="mt-2 text-2xl font-black">¡Listo, todo terminó bien!</h2>
+            <p className={`mt-2 text-sm leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+              {usuario?.rol === 'repartidor'
+                ? `Completaste el servicio de ${etiquetaTipoServicio(pedidoFinalizadoAnimacion.tipo_servicio).toLowerCase()}. Gracias por trabajar con Llévalo.`
+                : `Tu servicio de ${etiquetaTipoServicio(pedidoFinalizadoAnimacion.tipo_servicio).toLowerCase()} fue completado. ¡Gracias por elegir Llévalo!`}
+            </p>
+            <button type="button" onClick={() => setPedidoFinalizadoAnimacion(null)} className="mt-6 w-full rounded-2xl bg-emerald-600 px-5 py-3 text-sm font-black text-white transition hover:bg-emerald-700">
+              Continuar
+            </button>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );

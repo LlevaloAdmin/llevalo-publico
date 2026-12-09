@@ -23,7 +23,8 @@ export const asegurarTablasBilletera = async (): Promise<void> => {
       CREATE TABLE IF NOT EXISTS recargas_billetera (
         id SERIAL PRIMARY KEY,
         repartidor_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-        monto_usd NUMERIC(10, 2) NOT NULL CHECK (monto_usd >= 5 AND monto_usd <= 10000),
+        monto_usd NUMERIC(10, 2) NOT NULL
+          CONSTRAINT recargas_billetera_monto_usd_check CHECK (monto_usd >= 1),
         tasa_bcv NUMERIC(14, 4) NOT NULL CHECK (tasa_bcv > 0),
         monto_bs NUMERIC(14, 2) NOT NULL CHECK (monto_bs > 0),
         referencia VARCHAR(10) NOT NULL,
@@ -35,6 +36,10 @@ export const asegurarTablasBilletera = async (): Promise<void> => {
       );
       CREATE UNIQUE INDEX IF NOT EXISTS recargas_billetera_pendiente_repartidor_idx
         ON recargas_billetera(repartidor_id) WHERE estado = 'pendiente';
+      ALTER TABLE recargas_billetera
+        DROP CONSTRAINT IF EXISTS recargas_billetera_monto_usd_check;
+      ALTER TABLE recargas_billetera
+        ADD CONSTRAINT recargas_billetera_monto_usd_check CHECK (monto_usd >= 1);
 
       CREATE TABLE IF NOT EXISTS movimientos_billetera (
         id BIGSERIAL PRIMARY KEY,

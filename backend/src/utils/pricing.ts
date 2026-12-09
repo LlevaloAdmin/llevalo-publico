@@ -16,11 +16,19 @@ export interface ConfiguracionTarifas {
   comisionPorcentaje: number;
   comisionMotoPorcentaje: number;
   comisionCarroPorcentaje: number;
+  recargoNocturno: RecargosNocturnos;
 }
 
 export type TipoVehiculo = 'moto' | 'carro';
+export type TipoServicioTarifa = 'envios' | 'viajes';
+export type RecargosNocturnos = Record<TipoServicioTarifa, Record<TipoVehiculo, number>>;
 
 export const VIAJES_LARGOS_DESDE_KM = 25;
+
+export const RECARGO_NOCTURNO_POR_DEFECTO: RecargosNocturnos = {
+  envios: { moto: 30, carro: 30 },
+  viajes: { moto: 30, carro: 30 }
+};
 
 export const TARIFAS_POR_DEFECTO: ConfiguracionTarifas = {
   enviosPorKm: 0.5,
@@ -39,7 +47,22 @@ export const TARIFAS_POR_DEFECTO: ConfiguracionTarifas = {
   carroPorKm: 0.75,
   comisionPorcentaje: 0,
   comisionMotoPorcentaje: 0,
-  comisionCarroPorcentaje: 0
+  comisionCarroPorcentaje: 0,
+  recargoNocturno: RECARGO_NOCTURNO_POR_DEFECTO
+};
+
+export const esRecargoNocturnoValido = (value: unknown): value is RecargosNocturnos => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const recargos = value as Record<string, unknown>;
+  return (['envios', 'viajes'] as const).every(servicio => {
+    const porVehiculo = recargos[servicio];
+    if (!porVehiculo || typeof porVehiculo !== 'object' || Array.isArray(porVehiculo)) return false;
+    const porcentajes = porVehiculo as Record<string, unknown>;
+    return (['moto', 'carro'] as const).every(vehiculo => {
+      const porcentaje = porcentajes[vehiculo];
+      return typeof porcentaje === 'number' && Number.isFinite(porcentaje) && porcentaje >= 0 && porcentaje <= 100;
+    });
+  });
 };
 
 export const esConfiguracionTarifasValida = (value: unknown): value is ConfiguracionTarifas => {
@@ -64,7 +87,17 @@ export const esConfiguracionTarifasValida = (value: unknown): value is Configura
       .every(comision => typeof comision === 'number'
         && Number.isFinite(comision)
         && comision >= 0
-        && comision <= 100);
+        && comision <= 100)
+    && esRecargoNocturnoValido(tarifas.recargoNocturno);
+};
+
+export const esHorarioNocturnoCaracas = (fecha: Date): boolean => {
+  const horaLocal = Number(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Caracas',
+    hour: '2-digit',
+    hourCycle: 'h23'
+  }).format(fecha));
+  return horaLocal >= 0 && horaLocal < 6;
 };
 
 export const calcularGananciaRepartidor = (tarifa: number, comisionPorcentaje: number): number =>
@@ -101,16 +134,24 @@ export const calcularTarifa = (
   tipoServicio: string,
   distanciaKm: number,
   tarifas: ConfiguracionTarifas = TARIFAS_POR_DEFECTO,
-  tipoVehiculo: TipoVehiculo = 'moto'
+  tipoVehiculo: TipoVehiculo = 'moto',
+  fechaSolicitud?: Date
 ): number => {
+  const categoriaServicio: TipoServicioTarifa = tipoServicio === 'viajes' ? 'viajes' : 'envios';
   const tarifaMinima = tipoServicio === 'viajes'
     ? tipoVehiculo === 'carro' ? tarifas.carroTarifaMinima : tarifas.tarifaMinima
     : tipoVehiculo === 'carro' ? tarifas.enviosCarroTarifaMinima : tarifas.enviosMotoTarifaMinima;
+  let tarifaBase: number;
   if (tipoServicio === 'viajes' && distanciaKm < 1) {
-    return Number(tarifaMinima.toFixed(2));
+    tarifaBase = tarifaMinima;
+  } else {
+    tarifaBase = Math.max(
+      tarifaMinima,
+      distanciaKm * tarifaPorKilometro(tipoServicio, distanciaKm, tarifas, tipoVehiculo)
+    );
   }
-  return Number(Math.max(
-    tarifaMinima,
-    distanciaKm * tarifaPorKilometro(tipoServicio, distanciaKm, tarifas, tipoVehiculo)
-  ).toFixed(2));
+  const porcentajeNocturno = fechaSolicitud && esHorarioNocturnoCaracas(fechaSolicitud)
+    ? tarifas.recargoNocturno[categoriaServicio][tipoVehiculo]
+    : 0;
+  return Number((tarifaBase * (1 + porcentajeNocturno / 100)).toFixed(2));
 };

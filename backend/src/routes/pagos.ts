@@ -6,7 +6,7 @@ import { adminActionRateLimit } from '../middleware/rateLimits';
 import { tablasPedidosListas } from './pedidos';
 import { obtenerTasasCambio } from '../utils/exchangeRates';
 import { registrarActividad, registrarActividadDirecta } from '../utils/activity';
-import { esConfiguracionTarifasValida, type ConfiguracionTarifas } from '../utils/pricing';
+import { esConfiguracionTarifasValida, RECARGO_NOCTURNO_POR_DEFECTO, type ConfiguracionTarifas } from '../utils/pricing';
 import { guardarConfiguracionTarifas, obtenerConfiguracionTarifas } from '../utils/pricingSettings';
 import { notifyDriversOfNewOrder } from '../utils/pushNotifications';
 import { liberarReservaCampana } from '../utils/campaigns';
@@ -45,6 +45,7 @@ const tarifasParaCliente = (tarifas: ConfiguracionTarifas) => ({
   carroEnviosLargosPorKm: tarifas.carroEnviosLargosPorKm,
   carroViajesDesde1KmPorKm: tarifas.carroViajesDesde1KmPorKm,
   carroViajesLargosPorKm: tarifas.carroViajesLargosPorKm,
+  recargoNocturno: tarifas.recargoNocturno,
   viajesCortoPorKm: tarifas.viajesLargosPorKm,
   viajesLargoPorKm: tarifas.viajesDesde1KmPorKm,
   monedaVisualizacion: 'VES'
@@ -128,10 +129,11 @@ router.put('/admin/tarifas', requireAdmin, adminActionRateLimit, async (req: Req
     carroViajesLargosPorKm: body.carroViajesLargosPorKm ?? body.carroPorKm,
     comisionPorcentaje: body.comisionMotoPorcentaje ?? body.comisionPorcentaje,
     comisionMotoPorcentaje: body.comisionMotoPorcentaje ?? body.comisionPorcentaje,
-    comisionCarroPorcentaje: body.comisionCarroPorcentaje ?? body.comisionPorcentaje
+    comisionCarroPorcentaje: body.comisionCarroPorcentaje ?? body.comisionPorcentaje,
+    recargoNocturno: body.recargoNocturno ?? RECARGO_NOCTURNO_POR_DEFECTO
   };
   if (!esConfiguracionTarifasValida(configuracionRecibida)) {
-    return res.status(400).json({ error: 'Revisa las tarifas y configura cada comisión entre 0 % y 100 %.' });
+    return res.status(400).json({ error: 'Revisa las tarifas, comisiones y recargos nocturnos; los porcentajes deben estar entre 0 % y 100 %.' });
   }
 
   try {

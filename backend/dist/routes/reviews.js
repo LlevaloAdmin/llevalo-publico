@@ -124,6 +124,17 @@ router.get('/profile/:id', async (req, res) => {
             return res.status(404).json({ error: 'No se encontró el perfil asociado a este pedido.' });
         }
         const profile = result.rows[0];
+        const reviews = profile.rol === 'repartidor'
+            ? await db_1.pool.query(`SELECT e.id, e.estrellas, e.creado_en, p.tipo_servicio
+         FROM evaluaciones_usuarios e
+         JOIN pedidos p ON p.id = e.pedido_id
+        WHERE e.evaluado_id = $1
+          AND e.evaluador_id = p.cliente_id
+          AND e.evaluado_id = p.repartidor_id
+          AND p.estado = 'completado'
+         ORDER BY e.creado_en DESC
+         LIMIT 10`, [profileId])
+            : { rows: [] };
         const promedio = Number(profile.promedio);
         const cantidad = Number(profile.cantidad);
         res.json({
@@ -135,7 +146,8 @@ router.get('/profile/:id', async (req, res) => {
                 vehiculo: profile.vehiculo || '',
                 promedio,
                 cantidad,
-                rango: (0, reputation_1.rankForRating)(promedio, cantidad)
+                rango: (0, reputation_1.rankForRating)(promedio, cantidad),
+                resenas: reviews.rows
             }
         });
     }
