@@ -12,12 +12,15 @@ self.addEventListener('push', event => {
 
     const data = payload.data && typeof payload.data === 'object' ? payload.data : payload;
     const isAdminPayment = data?.kind === 'admin_payment_pending';
+    const isAdminWallet = data?.kind === 'admin_wallet_pending';
     const isAdminAd = data?.kind === 'admin_ad_pending';
-    if (!data || (!isAdminPayment && !isAdminAd && data.kind !== 'driver_order' && data.kind !== 'driver_update')) return;
+    if (!data || (!isAdminPayment && !isAdminWallet && !isAdminAd && data.kind !== 'driver_order' && data.kind !== 'driver_update')) return;
 
     const orderId = Number(data.orderId);
+    const walletTopUpId = Number(data.walletTopUpId);
     const adId = Number(data.adId);
-    if (!isAdminAd && (!Number.isSafeInteger(orderId) || orderId < 1)) return;
+    if (!isAdminAd && !isAdminWallet && (!Number.isSafeInteger(orderId) || orderId < 1)) return;
+    if (isAdminWallet && (!Number.isSafeInteger(walletTopUpId) || walletTopUpId < 1)) return;
     if (isAdminAd && (!Number.isSafeInteger(adId) || adId < 1)) return;
 
     let body = typeof data.body === 'string' ? data.body : 'Abre Llévalo para revisar la actualización.';
@@ -38,17 +41,17 @@ self.addEventListener('push', event => {
         body,
         icon: '/logo.png',
         badge: '/logo.png',
-        tag: `${data.kind}-${isAdminAd ? adId : orderId}`,
+        tag: `${data.kind}-${isAdminAd ? adId : isAdminWallet ? walletTopUpId : orderId}`,
         renotify: true,
-        requireInteraction: isNewOrder || isAdminPayment || isAdminAd,
-        vibrate: isNewOrder || isAdminPayment || isAdminAd ? [160, 80, 160] : undefined,
+        requireInteraction: isNewOrder || isAdminPayment || isAdminWallet || isAdminAd,
+        vibrate: isNewOrder || isAdminPayment || isAdminWallet || isAdminAd ? [160, 80, 160] : undefined,
         actions: isNewOrder
           ? [
             { action: 'apply', title: 'Postularme' },
             { action: 'ignore', title: 'Ignorar' }
           ]
           : [],
-        data: { orderId, adId, kind: data.kind }
+        data: { orderId, walletTopUpId, adId, kind: data.kind }
       }
     );
   })());
@@ -60,6 +63,7 @@ self.addEventListener('notificationclick', event => {
   const orderId = Number(data.orderId);
   const adId = Number(data.adId);
   const isAdminPayment = data.kind === 'admin_payment_pending';
+  const isAdminWallet = data.kind === 'admin_wallet_pending';
   const isAdminAd = data.kind === 'admin_ad_pending';
   const action = event.action === 'apply' ? 'apply' : event.action === 'ignore' ? 'ignore' : 'open';
   notification.close();
@@ -75,6 +79,11 @@ self.addEventListener('notificationclick', event => {
         client.postMessage({
           type: 'admin-payment-notification-action',
           orderId: Number.isSafeInteger(orderId) ? orderId : null
+        });
+      } else if (isAdminWallet) {
+        client.postMessage({
+          type: 'admin-wallet-notification-action',
+          walletTopUpId: Number.isSafeInteger(Number(data.walletTopUpId)) ? Number(data.walletTopUpId) : null
         });
       } else if (isAdminAd) {
         client.postMessage({
@@ -92,8 +101,11 @@ self.addEventListener('notificationclick', event => {
     }
 
     const url = new URL('/', self.location.origin);
-    url.searchParams.set('notificationAction', isAdminPayment ? 'admin-payment' : isAdminAd ? 'admin-ad' : action);
+    url.searchParams.set('notificationAction', isAdminPayment ? 'admin-payment' : isAdminWallet ? 'admin-wallet' : isAdminAd ? 'admin-ad' : action);
     if (Number.isSafeInteger(orderId)) url.searchParams.set('orderId', String(orderId));
+    if (isAdminWallet && Number.isSafeInteger(Number(data.walletTopUpId))) {
+      url.searchParams.set('walletTopUpId', String(data.walletTopUpId));
+    }
     if (isAdminAd && Number.isSafeInteger(adId)) url.searchParams.set('adId', String(adId));
     await self.clients.openWindow(url.toString());
   })());

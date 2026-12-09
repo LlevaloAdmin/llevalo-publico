@@ -65,6 +65,10 @@ interface PedidoReal {
   publicado_en?: string | null;
   iniciado_en?: string | null;
   completado_en?: string | null;
+  repartidor_llego_punto_a_en?: string | null;
+  cliente_confirmo_punto_a_en?: string | null;
+  repartidor_llego_punto_b_en?: string | null;
+  cliente_confirmo_punto_b_en?: string | null;
   motivo_cancelacion?: string | null;
   estado: 'pendiente' | 'postulado' | 'aceptado' | 'entregado_repartidor' | 'completado' | 'cancelado';
   repartidor_lat?: number;
@@ -381,7 +385,40 @@ type RegistroPendiente = {
   mensaje: string;
 };
 
-type MetodoPagoViaje = 'pago_movil' | 'binance';
+type MetodoPagoViaje = 'pago_movil' | 'binance' | 'efectivo';
+
+interface BilleteraRepartidor {
+  saldoUsd: number;
+  limiteDeudaUsd: number;
+  bloqueado: boolean;
+  minimoRecargaUsd: number;
+  tasaBcv: number;
+  tasaDesactualizada: boolean;
+  pagoMovil: { banco: string; telefono: string; cedula: string; titular: string } | null;
+  recargaPendiente: { id: number; monto_usd: string; monto_bs: string; referencia: string; creado_en: string } | null;
+  movimientos: Array<{
+    id?: number;
+    tipo: string;
+    monto_usd: string;
+    saldo_resultante_usd: string;
+    pedido_id: number | null;
+    detalle: string;
+    creado_en: string;
+  }>;
+}
+
+interface RecargaBilleteraAdmin {
+  id: number;
+  repartidor_id: number;
+  repartidor_nombre: string;
+  repartidor_email: string;
+  monto_usd: string;
+  monto_bs: string;
+  tasa_bcv: string;
+  referencia: string;
+  creado_en: string;
+  saldo_actual_usd: string;
+}
 
 interface ConfiguracionPago {
   metodos?: Record<string, boolean>;
@@ -711,6 +748,8 @@ export default function App() {
   const [intentoAvisosAdmin, setIntentoAvisosAdmin] = useState(0);
   const [pagoNotificadoId, setPagoNotificadoId] = useState<number | null>(null);
   const pagoAdminNotificacionPendienteRef = useRef<number | null>(null);
+  const [recargaNotificadaId, setRecargaNotificadaId] = useState<number | null>(null);
+  const recargaAdminNotificacionPendienteRef = useRef<number | null>(null);
   const publicidadAdminNotificacionPendienteRef = useRef(false);
   const [pedidosCargadosUsuarioId, setPedidosCargadosUsuarioId] = useState<number | null>(null);
   const snapshotAvisosRepartidorRef = useRef<{
@@ -720,7 +759,6 @@ export default function App() {
     notifiedIds: Set<number>;
   } | null>(null);
   const ultimoBloqueTemporizadorRef = useRef(new Map<number, number>());
-  const llegadaProcesadaRef = useRef<string | null>(null);
 
   const [nombre, setNombre] = useState('');
   const [email, setEmail] = useState('');
@@ -802,7 +840,8 @@ export default function App() {
   }, [coordsUsuarioGPS]);
   const [ubicacionCargando, setUbicacionCargando] = useState(true);
   const [errorUbicacion, setErrorUbicacion] = useState('');
-  const disponiblePushRepartidor = repartidorOnline && Boolean(coordsUsuarioGPS);
+  const [billeteraRepartidor, setBilleteraRepartidor] = useState<BilleteraRepartidor | null>(null);
+  const disponiblePushRepartidor = repartidorOnline && Boolean(coordsUsuarioGPS) && !billeteraRepartidor?.bloqueado;
   const disponiblePushRepartidorRef = useRef(disponiblePushRepartidor);
   useEffect(() => {
     disponiblePushRepartidorRef.current = disponiblePushRepartidor;
@@ -972,6 +1011,13 @@ export default function App() {
   const [configuracionPago, setConfiguracionPago] = useState<ConfiguracionPago | null>(null);
   const [cargandoConfiguracionPago, setCargandoConfiguracionPago] = useState(false);
   const [errorPago, setErrorPago] = useState('');
+  const [cargandoBilletera, setCargandoBilletera] = useState(false);
+  const [montoRecargaUsd, setMontoRecargaUsd] = useState('5');
+  const [referenciaRecarga, setReferenciaRecarga] = useState('');
+  const [enviandoRecarga, setEnviandoRecarga] = useState(false);
+  const [errorBilletera, setErrorBilletera] = useState('');
+  const [recargasBilleteraAdmin, setRecargasBilleteraAdmin] = useState<RecargaBilleteraAdmin[]>([]);
+  const [limiteDeudaAdmin, setLimiteDeudaAdmin] = useState(5);
   const [pagosPendientesAdmin, setPagosPendientesAdmin] = useState<PedidoReal[]>([]);
   const [postulacionesAdmin, setPostulacionesAdmin] = useState<PostulacionRepartidorAdmin[]>([]);
   const [solicitudesCambioVehiculoAdmin, setSolicitudesCambioVehiculoAdmin] = useState<SolicitudCambioVehiculoAdmin[]>([]);
@@ -1771,9 +1817,9 @@ export default function App() {
       if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo cargar la información de pago'));
       const data: ConfiguracionPago = await response.json();
       setConfiguracionPago(data);
-      if (!data.metodos?.[metodoPagoViaje]) {
+      if (metodoPagoViaje !== 'efectivo' && !data.metodos?.[metodoPagoViaje]) {
         const metodoActivo = (['pago_movil', 'binance'] as const).find(metodo => data.metodos?.[metodo]);
-        if (metodoActivo) setMetodoPagoViaje(metodoActivo);
+        setMetodoPagoViaje(metodoActivo ?? 'efectivo');
       }
     } catch (error) {
       setErrorPago(error instanceof Error ? error.message : 'No se pudo cargar la información de pago.');
@@ -1814,6 +1860,32 @@ export default function App() {
       setCargandoTarifas(false);
     }
   }, [usuario?.id]);
+
+  const cargarBilleteraRepartidor = useCallback(async () => {
+    if (usuario?.rol !== 'repartidor') return;
+    setCargandoBilletera(true);
+    try {
+      const response = await authenticatedFetch(`${API_URL}/api/billetera`);
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo cargar la billetera'));
+      const data: BilleteraRepartidor = await response.json();
+      setBilleteraRepartidor(data);
+      setErrorBilletera('');
+    } catch (error) {
+      setErrorBilletera(error instanceof Error ? error.message : 'No se pudo cargar la billetera.');
+    } finally {
+      setCargandoBilletera(false);
+    }
+  }, [usuario?.rol]);
+
+  useEffect(() => {
+    if (usuario?.rol !== 'repartidor') {
+      setBilleteraRepartidor(null);
+      return;
+    }
+    void cargarBilleteraRepartidor();
+    const interval = window.setInterval(() => void cargarBilleteraRepartidor(), 20_000);
+    return () => clearInterval(interval);
+  }, [cargarBilleteraRepartidor, usuario?.rol]);
 
   useEffect(() => {
     if (!usuarioId) return;
@@ -1884,14 +1956,15 @@ export default function App() {
     setCargandoAdmin(true);
     setErrorAdmin('');
     try {
-      const [pagosResponse, configResponse, historialResponse, tarifasResponse, postulacionesResponse, archivosChatResponse, cambiosVehiculoResponse] = await Promise.all([
+      const [pagosResponse, configResponse, historialResponse, tarifasResponse, postulacionesResponse, archivosChatResponse, cambiosVehiculoResponse, billeteraResponse] = await Promise.all([
         authenticatedFetch(`${API_URL}/api/pagos/admin/pendientes`),
         authenticatedFetch(`${API_URL}/api/pagos/config`),
         authenticatedFetch(`${API_URL}/api/pagos/admin/historial`),
         authenticatedFetch(`${API_URL}/api/pagos/tarifas`),
         authenticatedFetch(`${API_URL}/api/auth/admin/driver-applications`),
         authenticatedFetch(`${API_URL}/api/pedidos/admin/chat-archives`),
-        authenticatedFetch(`${API_URL}/api/auth/admin/vehicle-change-requests`)
+        authenticatedFetch(`${API_URL}/api/auth/admin/vehicle-change-requests`),
+        authenticatedFetch(`${API_URL}/api/billetera/admin`)
       ]);
       if (!pagosResponse.ok) throw new Error(await mensajeErrorApi(pagosResponse, 'No se pudieron cargar los pagos pendientes'));
       if (!configResponse.ok) throw new Error(await mensajeErrorApi(configResponse, 'No se pudo cargar la configuración de pago'));
@@ -1900,6 +1973,7 @@ export default function App() {
       if (!postulacionesResponse.ok) throw new Error(await mensajeErrorApi(postulacionesResponse, 'No se pudieron cargar las postulaciones'));
       if (!archivosChatResponse.ok) throw new Error(await mensajeErrorApi(archivosChatResponse, 'No se pudieron cargar los archivos de chat'));
       if (!cambiosVehiculoResponse.ok) throw new Error(await mensajeErrorApi(cambiosVehiculoResponse, 'No se pudieron cargar los cambios de vehículo'));
+      if (!billeteraResponse.ok) throw new Error(await mensajeErrorApi(billeteraResponse, 'No se pudieron cargar las recargas de billetera'));
       const pagosData = await pagosResponse.json();
       const configData: ConfiguracionPago = await configResponse.json();
       const historialData = await historialResponse.json();
@@ -1907,11 +1981,14 @@ export default function App() {
       const postulacionesData: PostulacionRepartidorAdmin[] = await postulacionesResponse.json();
       const archivosChatData: { archivos: ArchivoChatAdmin[] } = await archivosChatResponse.json();
       const cambiosVehiculoData: { solicitudes: SolicitudCambioVehiculoAdmin[] } = await cambiosVehiculoResponse.json();
+      const billeteraData: { limiteDeudaUsd: number; recargas: RecargaBilleteraAdmin[] } = await billeteraResponse.json();
       setPagosPendientesAdmin(Array.isArray(pagosData.pagos) ? pagosData.pagos : []);
       setPostulacionesAdmin(Array.isArray(postulacionesData) ? postulacionesData : []);
       setHistorialPagosAdmin(Array.isArray(historialData.historial) ? historialData.historial : []);
       setArchivosChatAdmin(Array.isArray(archivosChatData.archivos) ? archivosChatData.archivos : []);
       setSolicitudesCambioVehiculoAdmin(Array.isArray(cambiosVehiculoData.solicitudes) ? cambiosVehiculoData.solicitudes : []);
+      setLimiteDeudaAdmin(billeteraData.limiteDeudaUsd);
+      setRecargasBilleteraAdmin(Array.isArray(billeteraData.recargas) ? billeteraData.recargas : []);
       setConfiguracionPago(configData);
       setConfigPagoAdmin(configData.pagoMovil);
       setConfigBinanceAdmin(configData.binance);
@@ -2095,6 +2172,65 @@ export default function App() {
     }
   };
 
+  const enviarRecargaBilletera = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const montoUsd = Number(montoRecargaUsd);
+    const minimoRecargaUsd = billeteraRepartidor?.minimoRecargaUsd ?? 5;
+    if (!Number.isFinite(montoUsd) || montoUsd < minimoRecargaUsd || !/^\d{1,10}$/.test(referenciaRecarga.trim())) {
+      setErrorBilletera(`La recarga mínima es $${minimoRecargaUsd.toFixed(2)} USD. Escribe una referencia válida de Pago Móvil.`);
+      return;
+    }
+    setEnviandoRecarga(true);
+    setErrorBilletera('');
+    try {
+      const response = await authenticatedFetch(`${API_URL}/api/billetera/recargas`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ montoUsd, referencia: referenciaRecarga.trim() })
+      });
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo enviar la recarga'));
+      setReferenciaRecarga('');
+      await cargarBilleteraRepartidor();
+    } catch (error) {
+      setErrorBilletera(error instanceof Error ? error.message : 'No se pudo enviar la recarga.');
+    } finally {
+      setEnviandoRecarga(false);
+    }
+  };
+
+  const revisarRecargaBilletera = async (recargaId: number, accion: 'aprobar' | 'rechazar') => {
+    if (accion === 'rechazar' && !window.confirm('¿Rechazar esta recarga? El saldo del repartidor no cambiará.')) return;
+    try {
+      const response = await authenticatedFetch(`${API_URL}/api/billetera/admin/recargas/${recargaId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accion })
+      });
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo revisar la recarga'));
+      await cargarPanelAdmin();
+      setMensajeAdmin(accion === 'aprobar' ? 'Recarga aprobada y saldo acreditado.' : 'Recarga rechazada.');
+    } catch (error) {
+      setErrorAdmin(error instanceof Error ? error.message : 'No se pudo revisar la recarga.');
+    }
+  };
+
+  const guardarLimiteDeudaAdmin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    try {
+      const response = await authenticatedFetch(`${API_URL}/api/billetera/admin/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ limiteDeudaUsd: limiteDeudaAdmin })
+      });
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo guardar el límite de deuda'));
+      const data: { limiteDeudaUsd: number } = await response.json();
+      setLimiteDeudaAdmin(data.limiteDeudaUsd);
+      setMensajeAdmin(`Límite de deuda actualizado a $${data.limiteDeudaUsd.toFixed(2)} USD.`);
+    } catch (error) {
+      setErrorAdmin(error instanceof Error ? error.message : 'No se pudo guardar el límite de deuda.');
+    }
+  };
+
   const guardarConfiguracionPagoAdmin = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
@@ -2211,7 +2347,7 @@ export default function App() {
       void cargarTarifas();
       return;
     }
-    if (!campanaCubreTotal && !configuracionPago?.metodos?.[metodoPagoViaje]) {
+    if (!campanaCubreTotal && metodoPagoViaje !== 'efectivo' && !configuracionPago?.metodos?.[metodoPagoViaje]) {
       alert('Ese método de pago está desactivado. Elige otro método.');
       void cargarConfiguracionPago();
       return;
@@ -2356,6 +2492,25 @@ export default function App() {
     navegarA('admin');
     void cargarPanelAdmin();
   };
+  const manejarAccionBilleteraAdmin = (recargaId: number | null) => {
+    if (!usuario) {
+      recargaAdminNotificacionPendienteRef.current = recargaId;
+      setActiveTab('auth');
+      return;
+    }
+    if (!usuario.es_admin) {
+      alert('Inicia sesión con una cuenta de administrador para revisar esta recarga.');
+      return;
+    }
+    setRecargaNotificadaId(recargaId);
+    setSeccionAdmin('pagos');
+    navegarA('admin');
+    void cargarPanelAdmin();
+  };
+  const manejarAccionBilleteraAdminRef = useRef(manejarAccionBilleteraAdmin);
+  useEffect(() => {
+    manejarAccionBilleteraAdminRef.current = manejarAccionBilleteraAdmin;
+  });
   const manejarAccionPublicidadAdmin = (_adId: number | null) => {
     if (!usuario) {
       publicidadAdminNotificacionPendienteRef.current = true;
@@ -2388,6 +2543,17 @@ export default function App() {
       return;
     }
     alert('La cuenta no tiene permisos de administrador para revisar este pago.');
+  }, [usuario]);
+
+  useEffect(() => {
+    const recargaId = recargaAdminNotificacionPendienteRef.current;
+    if (recargaId === null || !usuario) return;
+    recargaAdminNotificacionPendienteRef.current = null;
+    if (usuario.es_admin) {
+      manejarAccionBilleteraAdminRef.current(recargaId);
+      return;
+    }
+    alert('La cuenta no tiene permisos de administrador para revisar esta recarga.');
   }, [usuario]);
 
   useEffect(() => {
@@ -2479,7 +2645,7 @@ export default function App() {
 
         guardar(await PushNotifications.addListener('pushNotificationActionPerformed', event => {
           const data = event.notification.data as Record<string, unknown> | undefined;
-          if (data?.kind === 'admin_payment_pending' || data?.kind === 'admin_ad_pending') return;
+          if (data?.kind === 'admin_payment_pending' || data?.kind === 'admin_wallet_pending' || data?.kind === 'admin_ad_pending') return;
           const orderId = Number(data?.orderId);
           void manejarAccionAvisoRef.current(
             event.actionId === 'apply' ? 'apply' : 'open',
@@ -2551,6 +2717,13 @@ export default function App() {
             const adId = Number(data.adId);
             manejarAccionPublicidadAdminRef.current(
               Number.isSafeInteger(adId) && adId > 0 ? adId : null
+            );
+            return;
+          }
+          if (data?.kind === 'admin_wallet_pending') {
+            const recargaId = Number(data.walletTopUpId);
+            manejarAccionBilleteraAdminRef.current(
+              Number.isSafeInteger(recargaId) && recargaId > 0 ? recargaId : null
             );
             return;
           }
@@ -2681,13 +2854,20 @@ export default function App() {
     if (!('serviceWorker' in navigator)) return;
     const recibirAccion = (event: MessageEvent<unknown>) => {
       if (!event.data || typeof event.data !== 'object') return;
-      const data = event.data as { type?: unknown; action?: unknown; orderId?: unknown; adId?: unknown };
+      const data = event.data as { type?: unknown; action?: unknown; orderId?: unknown; walletTopUpId?: unknown; adId?: unknown };
       const orderId = typeof data.orderId === 'number' && Number.isSafeInteger(data.orderId)
         ? data.orderId
+        : null;
+      const walletTopUpId = typeof data.walletTopUpId === 'number' && Number.isSafeInteger(data.walletTopUpId)
+        ? data.walletTopUpId
         : null;
       const adId = typeof data.adId === 'number' && Number.isSafeInteger(data.adId) ? data.adId : null;
       if (data.type === 'admin-payment-notification-action') {
         manejarAccionPagoAdminRef.current(orderId);
+        return;
+      }
+      if (data.type === 'admin-wallet-notification-action') {
+        manejarAccionBilleteraAdminRef.current(walletTopUpId);
         return;
       }
       if (data.type === 'admin-ad-notification-action') {
@@ -2879,7 +3059,10 @@ export default function App() {
     );
   };
 
-  const cambiarEstadoPedido = useCallback(async (pedidoId: number, nuevoEstado: 'entregado_repartidor' | 'completado' | 'cancelado') => {
+  const cambiarEstadoPedido = useCallback(async (
+    pedidoId: number,
+    nuevoEstado: 'entregado_repartidor' | 'llego_punto_b' | 'confirmar_punto_a' | 'confirmar_punto_b' | 'cancelado'
+  ) => {
     try {
       const response = await authenticatedFetch(`${API_URL}/api/pedidos/${pedidoId}/estado`, {
         method: 'PUT',
@@ -2887,15 +3070,16 @@ export default function App() {
         body: JSON.stringify({ nuevo_estado: nuevoEstado })
       });
       if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo actualizar el estado del pedido'));
-      if (nuevoEstado === 'completado') {
+      if (nuevoEstado === 'confirmar_punto_b') {
         setCoordsOrigen(null); setCoordsDestino(null);
         setOrigenInput(''); setDestinoInput('');
       }
       await sincronizarDatos();
+      if (nuevoEstado === 'confirmar_punto_b') await cargarBilleteraRepartidor();
     } catch (error) {
       alert(error instanceof Error ? error.message : 'No se pudo actualizar el estado del pedido.');
     }
-  }, [sincronizarDatos]);
+  }, [cargarBilleteraRepartidor, sincronizarDatos]);
 
   const guardarSesionAutenticada = (data: { token: string; usuario: UsuarioSesion }) => {
     localStorage.setItem('llevalo_token', data.token);
@@ -3269,7 +3453,8 @@ export default function App() {
 
   const pedidosVisiblesRepartidor = usuario?.rol === 'repartidor' && Array.isArray(pedidosReales)
     ? pedidosReales.filter(p =>
-      (disponiblePushRepartidor && (p.estado === 'pendiente' || p.estado === 'postulado'))
+      (disponiblePushRepartidor && !billeteraRepartidor?.bloqueado
+        && (p.estado === 'pendiente' || p.estado === 'postulado'))
       || (p.estado === 'aceptado' && p.repartidor_id === usuario.id)
       || (p.estado === 'entregado_repartidor' && p.repartidor_id === usuario.id))
     : [];
@@ -3597,8 +3782,11 @@ export default function App() {
 
     const orderIdValue = Number(params.get('orderId'));
     const orderId = Number.isSafeInteger(orderIdValue) && orderIdValue > 0 ? orderIdValue : null;
+    const walletTopUpIdValue = Number(params.get('walletTopUpId'));
+    const walletTopUpId = Number.isSafeInteger(walletTopUpIdValue) && walletTopUpIdValue > 0 ? walletTopUpIdValue : null;
     params.delete('notificationAction');
     params.delete('orderId');
+    params.delete('walletTopUpId');
     params.delete('adId');
     const query = params.toString();
     window.history.replaceState(
@@ -3608,6 +3796,8 @@ export default function App() {
     );
     if (action === 'admin-payment') {
       manejarAccionPagoAdminRef.current(orderId);
+    } else if (action === 'admin-wallet') {
+      manejarAccionBilleteraAdminRef.current(walletTopUpId);
     } else if (action === 'admin-ad') {
       const adIdValue = Number(params.get('adId'));
       const adId = Number.isSafeInteger(adIdValue) && adIdValue > 0 ? adIdValue : null;
@@ -3626,21 +3816,30 @@ export default function App() {
     });
   }, [activeTab, cargandoAdmin, pagoNotificadoId, pagosPendientesAdmin, seccionAdmin]);
 
+  useEffect(() => {
+    if (activeTab !== 'admin' || seccionAdmin !== 'pagos' || recargaNotificadaId === null
+      || cargandoAdmin || !recargasBilleteraAdmin.some(recarga => recarga.id === recargaNotificadaId)) return;
+    document.getElementById(`admin-recarga-${recargaNotificadaId}`)?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center'
+    });
+  }, [activeTab, cargandoAdmin, recargaNotificadaId, recargasBilleteraAdmin, seccionAdmin]);
+
   const mensajeNavegacion = (() => {
     if (usuario?.rol !== 'repartidor' || !pedidoAsignadoRepartidor || !coordsUsuarioGPS) return '';
-    const etapa = pedidoAsignadoRepartidor.estado;
-    const destino = etapa === 'aceptado'
+    const pedido = pedidoAsignadoRepartidor;
+    const destino = pedido.estado === 'aceptado'
       ? { lat: pedidoAsignadoRepartidor.origen_lat, lng: pedidoAsignadoRepartidor.origen_lon }
       : { lat: pedidoAsignadoRepartidor.destino_lat, lng: pedidoAsignadoRepartidor.destino_lon };
     if (medirDistanciaMetros(coordsUsuarioGPS, destino) > 30) return '';
-    if (etapa === 'aceptado') {
-      return pedidoAsignadoRepartidor.metodo_pago === 'efectivo' && pedidoAsignadoRepartidor.estado_pago !== 'pagado'
-        ? 'Llegaste al punto A. Confirma manualmente el efectivo recibido para iniciar el servicio.'
-        : 'Llegaste al punto A. La ruta continúa automáticamente al punto B.';
+    if (pedido.estado === 'aceptado') {
+      return 'Llegaste al punto A. Confirma tu llegada para que el cliente la verifique.';
     }
-    return 'Llegaste al punto B. Confirma manualmente la entrega para finalizar.';
+    if (!pedido.cliente_confirmo_punto_a_en) return 'Llegaste al punto A. Esperando la confirmación del cliente.';
+    if (!pedido.repartidor_llego_punto_b_en) return 'Llegaste al punto B. Confirma la llegada y, si es efectivo, el pago recibido.';
+    return 'Llegaste al punto B. Esperando que el cliente confirme y finalice el servicio.';
   })();
-  const pagoPedidoCompleto = campanaCubreTotal || (Boolean(configuracionPago?.metodos?.[metodoPagoViaje])
+  const pagoPedidoCompleto = campanaCubreTotal || metodoPagoViaje === 'efectivo' || (Boolean(configuracionPago?.metodos?.[metodoPagoViaje])
     && (metodoPagoViaje === 'pago_movil'
       ? Boolean(configuracionPago?.pagoMovil.banco
         && configuracionPago.pagoMovil.telefono
@@ -3650,37 +3849,13 @@ export default function App() {
       : Boolean(configuracionPago?.binance.payId || configuracionPago?.binance.email || configuracionPago?.binance.qrUrl)
         && /^[A-Za-z0-9._-]{1,100}$/.test(referenciaPago.trim())));
 
-  useEffect(() => {
-    if (usuario?.rol !== 'repartidor' || !pedidoAsignadoRepartidor || !coordsUsuarioGPS) {
-      llegadaProcesadaRef.current = null;
-      return;
-    }
-
-    const etapa = pedidoAsignadoRepartidor.estado;
-    const destino = etapa === 'aceptado'
-      ? { lat: pedidoAsignadoRepartidor.origen_lat, lng: pedidoAsignadoRepartidor.origen_lon }
-      : { lat: pedidoAsignadoRepartidor.destino_lat, lng: pedidoAsignadoRepartidor.destino_lon };
-    const distanciaMetros = medirDistanciaMetros(coordsUsuarioGPS, destino);
-    const claveLlegada = `${pedidoAsignadoRepartidor.id}:${etapa}`;
-
-    if (distanciaMetros > 50) {
-      if (llegadaProcesadaRef.current === claveLlegada) llegadaProcesadaRef.current = null;
-      return;
-    }
-    if (distanciaMetros > 30 || llegadaProcesadaRef.current === claveLlegada) return;
-
-    llegadaProcesadaRef.current = claveLlegada;
-    if (etapa === 'aceptado'
-      && !(pedidoAsignadoRepartidor.metodo_pago === 'efectivo' && pedidoAsignadoRepartidor.estado_pago !== 'pagado')) {
-      // The state change is server-driven; the normal polling updates the UI after the response.
-      // oxlint-disable-next-line react/set-state-in-effect
-      void cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'entregado_repartidor');
-    }
-  }, [cambiarEstadoPedido, coordsUsuarioGPS, pedidoAsignadoRepartidor, usuario?.rol]);
-
   const cambiarEstadoRepartidor = async () => {
     if (!usuario || usuario.rol !== 'repartidor' || cambiandoEstadoRepartidor) return;
     if (!repartidorOnline) {
+      if (billeteraRepartidor?.bloqueado) {
+        setErrorBilletera('Tu billetera alcanzó el límite de deuda. Realiza una recarga aprobada para recibir nuevos trabajos.');
+        return;
+      }
       if (!coordsUsuarioGPS) {
         setErrorUbicacion('Activa la ubicación para conectarte y recibir trabajos.');
         obtenerUbicacionActual();
@@ -4779,9 +4954,21 @@ export default function App() {
                         {renderChatPedido(pedidoActivoCliente)}
 
                         {pedidoActivoCliente.estado === 'entregado_repartidor' && (
-                          <button onClick={() => cambiarEstadoPedido(pedidoActivoCliente.id, 'completado')} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-3 rounded-xl transition cursor-pointer shadow-sm">
-                            Confirmar Pedido Recibido y Finalizar
-                          </button>
+                          <div className="space-y-2">
+                            {!pedidoActivoCliente.cliente_confirmo_punto_a_en ? (
+                              <button type="button" onClick={() => void cambiarEstadoPedido(pedidoActivoCliente.id, 'confirmar_punto_a')} disabled={!pedidoActivoCliente.repartidor_llego_punto_a_en} className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50">
+                                Confirmar llegada del repartidor al Punto A
+                              </button>
+                            ) : !pedidoActivoCliente.repartidor_llego_punto_b_en ? (
+                              <p role="status" className="rounded-xl bg-emerald-50 p-3 text-xs text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">
+                                Punto A confirmado. Esperando que el repartidor llegue al Punto B.
+                              </p>
+                            ) : (
+                              <button type="button" onClick={() => void cambiarEstadoPedido(pedidoActivoCliente.id, 'confirmar_punto_b')} className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700">
+                                Confirmar llegada al Punto B y finalizar
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
                     )}
@@ -5090,8 +5277,8 @@ export default function App() {
                                 )}
                                 {!campanaCubreTotal && (
                                 <div className="grid grid-cols-2 gap-2">
-                                  {([['pago_movil', 'Pago Móvil'], ['binance', 'Binance Pay']] as const)
-                                    .filter(([metodo]) => configuracionPago?.metodos?.[metodo])
+                                  {([['pago_movil', 'Pago Móvil'], ['binance', 'Binance Pay'], ['efectivo', 'Efectivo al repartidor']] as const)
+                                    .filter(([metodo]) => metodo === 'efectivo' || configuracionPago?.metodos?.[metodo])
                                     .map(([metodo, etiqueta]) => (
                                       <button key={metodo} type="button" aria-pressed={metodoPagoViaje === metodo} onClick={() => { setMetodoPagoViaje(metodo); setReferenciaPago(''); }} className={`rounded-xl border px-3 py-2.5 text-xs font-bold transition ${metodoPagoViaje === metodo ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-300'}`}>
                                         {etiqueta}
@@ -5106,8 +5293,10 @@ export default function App() {
                                 )}
                                 {!campanaCubreTotal && (
                                 <div className="rounded-2xl border border-orange-100 bg-orange-50/70 p-4 dark:border-slate-700 dark:bg-slate-950/70">
-                                  <p className="text-[10px] font-black uppercase tracking-wider text-[#FF5722]">{metodoPagoViaje === 'binance' ? 'Binance Pay' : 'Pago Móvil'}</p>
-                                  {cargandoConfiguracionPago ? <p className="mt-2 text-xs text-slate-500">Cargando datos de pago…</p> : metodoPagoViaje === 'binance' && (configuracionPago?.binance.payId || configuracionPago?.binance.email || configuracionPago?.binance.qrUrl) ? (
+                                  <p className="text-[10px] font-black uppercase tracking-wider text-[#FF5722]">{metodoPagoViaje === 'binance' ? 'Binance Pay' : metodoPagoViaje === 'efectivo' ? 'Pago directo al repartidor' : 'Pago Móvil'}</p>
+                                  {metodoPagoViaje === 'efectivo' ? (
+                                    <p className="mt-2 text-xs">Paga en efectivo directamente al repartidor al llegar al punto B. El repartidor confirmará el pago antes de finalizar el servicio.</p>
+                                  ) : cargandoConfiguracionPago ? <p className="mt-2 text-xs text-slate-500">Cargando datos de pago…</p> : metodoPagoViaje === 'binance' && (configuracionPago?.binance.payId || configuracionPago?.binance.email || configuracionPago?.binance.qrUrl) ? (
                                     <div className="mt-2 space-y-1 text-xs">
                                       {configuracionPago.binance.payId && <p><strong>ID Binance Pay:</strong> {configuracionPago.binance.payId}</p>}
                                       {configuracionPago.binance.email && <p><strong>Correo:</strong> {configuracionPago.binance.email}</p>}
@@ -5132,17 +5321,17 @@ export default function App() {
                                 {errorTarifas && <p role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">{errorTarifas}</p>}
                                 {tasasCambio?.desactualizada && <p role="status" className="text-[10px] text-amber-700 dark:text-amber-300">La tasa BCV mostrada corresponde al último valor disponible.</p>}
 
-                                {!campanaCubreTotal && <label className="block text-xs font-bold">
+                                {!campanaCubreTotal && metodoPagoViaje !== 'efectivo' && <label className="block text-xs font-bold">
                                   {metodoPagoViaje === 'binance' ? 'ID o referencia de Binance Pay' : 'Número de comprobante'}
                                   <input type="text" inputMode={metodoPagoViaje === 'binance' ? 'text' : 'numeric'} maxLength={metodoPagoViaje === 'binance' ? 100 : 10} value={referenciaPago} onChange={event => setReferenciaPago(metodoPagoViaje === 'binance' ? event.target.value.replace(/[^A-Za-z0-9._-]/g, '') : event.target.value.replace(/[^0-9]/g, ''))} className={`mt-1 w-full rounded-2xl border px-3 py-3 ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
                                 </label>}
-                                {!campanaCubreTotal && <p className="text-[11px] leading-relaxed text-slate-500">Un administrador verificará el pago manualmente. El servicio se publicará después de confirmarlo.</p>}
+                                {!campanaCubreTotal && metodoPagoViaje !== 'efectivo' && <p className="text-[11px] leading-relaxed text-slate-500">Un administrador verificará el pago manualmente. El servicio se publicará después de confirmarlo.</p>}
                                 {errorPago && <p role="alert" className="text-xs font-semibold text-red-600">{errorPago}</p>}
 
                                 <div className="flex gap-3">
                                   <button type="button" onClick={() => setPasoSolicitud('vehiculo')} className={`flex-1 rounded-2xl border px-4 py-3 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-200' : 'border-slate-200 text-slate-600'}`}><ArrowLeft size={15} className="mr-1 inline" /> Volver al vehículo</button>
                                   <button type="button" disabled={!rutaCompletaLista || !pagoPedidoCompleto || enviandoPedido || cargandoTarifas || !configuracionTarifas || (!campanaCubreTotal && metodoPagoViaje === 'pago_movil' && !tasasCambio) || cargandoConfiguracionPago} onClick={() => void handleCrearPedido()} className="flex-1 rounded-2xl bg-[#FF5722] px-4 py-3 text-xs font-black text-white shadow-md disabled:cursor-not-allowed disabled:opacity-50">
-                                    {enviandoPedido ? 'Enviando…' : campanaCubreTotal ? 'Usar promoción' : 'Enviar a revisión'}
+                                    {enviandoPedido ? 'Enviando…' : campanaCubreTotal ? 'Usar promoción' : metodoPagoViaje === 'efectivo' ? 'Solicitar servicio' : 'Enviar a revisión'}
                                   </button>
                                 </div>
                               </div>
@@ -5170,13 +5359,18 @@ export default function App() {
                         </div>
                         <div className="grid gap-2 sm:grid-cols-2">
                           {([
-                            ['pago_movil', 'Pago Móvil']
+                            ['pago_movil', 'Pago Móvil'],
+                            ['efectivo', 'Efectivo al repartidor']
                           ] as const).map(([metodo, etiqueta]) => (
-                            <button key={metodo} type="button" aria-pressed={metodoPagoViaje === metodo} onClick={() => setMetodoPagoViaje(metodo)} className={`rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition ${metodoPagoViaje === metodo ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-300'}`}>
+                            <button key={metodo} type="button" aria-pressed={metodoPagoViaje === metodo} onClick={() => { setMetodoPagoViaje(metodo); setReferenciaPago(''); }} className={`rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition ${metodoPagoViaje === metodo ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-300'}`}>
                               {etiqueta}
                             </button>
                           ))}
                         </div>
+
+                        {metodoPagoViaje === 'efectivo' && (
+                          <p className="rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-900">Paga directamente al repartidor al recibir el servicio en el punto B.</p>
+                        )}
 
                         {metodoPagoViaje === 'pago_movil' && (
                           <div className="space-y-2 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-900">
@@ -5200,7 +5394,7 @@ export default function App() {
                       </div>
 
                     <button disabled={!rutaCompletaLista || esperandoNombreDireccion || distanciaKm <= 0 || tiempoEstimadoMin <= 0 || !pagoPedidoCompleto || enviandoPedido || cargandoTarifas || !configuracionTarifas || (metodoPagoViaje === 'pago_movil' && !tasasCambio)} onClick={handleCrearPedido} className={`w-full py-3 rounded-xl font-bold text-xs transition cursor-pointer shadow-md ${!rutaCompletaLista || esperandoNombreDireccion || distanciaKm <= 0 || tiempoEstimadoMin <= 0 || !pagoPedidoCompleto || enviandoPedido || cargandoTarifas || !configuracionTarifas || (metodoPagoViaje === 'pago_movil' && !tasasCambio) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-[#FF5722] hover:bg-[#F4511E] text-white'}`}>
-                      {cargandoTarifas ? 'Actualizando tarifas…' : enviandoPedido ? 'Procesando…' : serviceType === 'viajes' ? 'Solicitar viaje' : 'Publicar envío en radar'}
+                      {cargandoTarifas ? 'Actualizando tarifas…' : enviandoPedido ? 'Procesando…' : metodoPagoViaje === 'efectivo' ? (serviceType === 'viajes' ? 'Solicitar viaje' : 'Publicar envío en radar') : serviceType === 'viajes' ? 'Solicitar viaje' : 'Publicar envío en radar'}
                     </button>
                   </div>
                 )}
@@ -5247,6 +5441,118 @@ export default function App() {
         {/* --- VISTA REPARTIDOR --- */}
         {activeTab === 'repartidor' && usuario?.rol === 'repartidor' && (
           <div className="space-y-6 py-4">
+            <section className={`space-y-4 rounded-3xl border p-4 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900/90 text-white' : 'border-orange-100 bg-white'}`}>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#FF5722]">Billetera del repartidor</p>
+                  <h2 className={`mt-1 text-xl font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Saldo y comisiones</h2>
+                </div>
+                {billeteraRepartidor && (
+                  <span className={`rounded-full px-3 py-1.5 text-[11px] font-bold ${billeteraRepartidor.bloqueado ? 'bg-red-500/10 text-red-600 dark:text-red-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}>
+                    {billeteraRepartidor.bloqueado ? 'Nuevos trabajos bloqueados' : 'Cuenta habilitada'}
+                  </span>
+                )}
+              </div>
+
+              {cargandoBilletera && !billeteraRepartidor ? (
+                <p className="text-xs text-slate-500">Cargando billetera…</p>
+              ) : billeteraRepartidor ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className={`rounded-2xl p-4 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                      <p className="text-[10px] font-bold uppercase text-slate-500">{billeteraRepartidor.saldoUsd < 0 ? 'Deuda actual' : 'Saldo disponible'}</p>
+                      <p className={`mt-1 text-lg font-black ${billeteraRepartidor.saldoUsd < 0 ? 'text-amber-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                        ${Math.abs(billeteraRepartidor.saldoUsd).toFixed(2)} USD
+                      </p>
+                      <p className="text-xs text-slate-500">{formatoMoneda(Math.abs(billeteraRepartidor.saldoUsd) * billeteraRepartidor.tasaBcv)}</p>
+                    </div>
+                    <div className={`rounded-2xl p-4 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Límite de deuda</p>
+                      <p className="mt-1 text-lg font-black">${billeteraRepartidor.limiteDeudaUsd.toFixed(2)} USD</p>
+                      <p className="text-xs text-slate-500">{formatoMoneda(billeteraRepartidor.limiteDeudaUsd * billeteraRepartidor.tasaBcv)}</p>
+                    </div>
+                    <div className={`rounded-2xl p-4 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Recarga mínima</p>
+                      <p className="mt-1 text-lg font-black">${billeteraRepartidor.minimoRecargaUsd.toFixed(2)} USD</p>
+                      <p className="text-xs text-slate-500">{formatoMoneda(billeteraRepartidor.minimoRecargaUsd * billeteraRepartidor.tasaBcv)}</p>
+                    </div>
+                  </div>
+
+                  {billeteraRepartidor.bloqueado && (
+                    <p role="alert" className={`rounded-2xl border p-3 text-xs font-semibold ${darkMode ? 'border-red-900 bg-red-950/30 text-red-200' : 'border-red-200 bg-red-50 text-red-800'}`}>
+                      Alcanzaste el límite de deuda. No podrás recibir nuevos trabajos hasta que una recarga sea aprobada. Los servicios que ya tienes asignados no se afectan.
+                    </p>
+                  )}
+                  {billeteraRepartidor.tasaDesactualizada && (
+                    <p role="status" className="text-[10px] text-amber-600 dark:text-amber-300">Los equivalentes en bolívares usan la última tasa BCV disponible.</p>
+                  )}
+
+                  {billeteraRepartidor.recargaPendiente ? (
+                    <div className={`space-y-1 rounded-2xl border p-4 text-xs ${darkMode ? 'border-amber-900 bg-amber-950/20 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
+                      <p className="font-black">Recarga pendiente de revisión</p>
+                      <p>${Number(billeteraRepartidor.recargaPendiente.monto_usd).toFixed(2)} USD · {formatoMoneda(Number(billeteraRepartidor.recargaPendiente.monto_bs))}</p>
+                      <p>Referencia {billeteraRepartidor.recargaPendiente.referencia} · enviada {new Date(billeteraRepartidor.recargaPendiente.creado_en).toLocaleString('es-VE')}</p>
+                    </div>
+                  ) : (
+                    <form onSubmit={enviarRecargaBilletera} className={`grid gap-3 rounded-2xl border p-4 md:grid-cols-2 ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-100 bg-slate-50'}`}>
+                      <div className="md:col-span-2">
+                        <h3 className="text-sm font-black">Recargar por Pago Móvil</h3>
+                        <p className="mt-1 text-[11px] text-slate-500">Transfiere primero y envía el monto y la referencia para que administración revise el pago.</p>
+                      </div>
+                      {billeteraRepartidor.pagoMovil ? (
+                        <div className={`space-y-1 rounded-xl p-3 text-[11px] ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
+                          <p><strong>Banco:</strong> {billeteraRepartidor.pagoMovil.banco}</p>
+                          <p><strong>Teléfono:</strong> {billeteraRepartidor.pagoMovil.telefono}</p>
+                          <p><strong>Cédula/RIF:</strong> {billeteraRepartidor.pagoMovil.cedula}</p>
+                          <p><strong>Titular:</strong> {billeteraRepartidor.pagoMovil.titular}</p>
+                        </div>
+                      ) : (
+                        <p className="rounded-xl bg-amber-50 p-3 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">Los datos de Pago Móvil aún no están configurados. Contacta a administración.</p>
+                      )}
+                      <div className="space-y-3">
+                        <label className="block text-[11px] font-bold">
+                          Monto en USD (mínimo ${billeteraRepartidor.minimoRecargaUsd.toFixed(2)})
+                          <input type="number" min={billeteraRepartidor.minimoRecargaUsd} max="10000" step="0.01" required value={montoRecargaUsd} onChange={event => setMontoRecargaUsd(event.target.value)} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
+                          <span className="mt-1 block font-normal text-slate-500">Equivale a {formatoMoneda((Number(montoRecargaUsd) || 0) * billeteraRepartidor.tasaBcv)}</span>
+                        </label>
+                        <label className="block text-[11px] font-bold">
+                          Referencia de Pago Móvil
+                          <input type="text" inputMode="numeric" pattern="[0-9]{1,10}" maxLength={10} required value={referenciaRecarga} onChange={event => setReferenciaRecarga(event.target.value.replace(/\D/g, '').slice(0, 10))} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
+                        </label>
+                      </div>
+                      <button type="submit" disabled={enviandoRecarga || !billeteraRepartidor.pagoMovil} className="rounded-xl bg-[#FF5722] px-4 py-3 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 md:col-span-2">
+                        {enviandoRecarga ? 'Enviando…' : 'Enviar recarga para revisión'}
+                      </button>
+                    </form>
+                  )}
+                  {errorBilletera && <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs font-semibold text-red-700 dark:bg-red-950/30 dark:text-red-300">{errorBilletera}</p>}
+
+                  {billeteraRepartidor.movimientos.length > 0 && (
+                    <details className={`rounded-2xl border ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+                      <summary className="cursor-pointer px-4 py-3 text-xs font-bold">Historial de movimientos ({billeteraRepartidor.movimientos.length})</summary>
+                      <div className="max-h-64 space-y-2 overflow-y-auto border-t border-slate-100 p-3 dark:border-slate-800">
+                        {billeteraRepartidor.movimientos.map((movimiento, index) => (
+                          <div key={movimiento.id ?? `${movimiento.tipo}-${movimiento.creado_en}-${index}`} className={`flex flex-wrap items-start justify-between gap-2 rounded-xl p-3 text-[11px] ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                            <div>
+                              <p className="font-bold">{movimiento.tipo === 'recarga' ? 'Recarga aprobada' : 'Comisión de efectivo'}</p>
+                              <p className="mt-0.5 text-slate-500">{movimiento.detalle} · {new Date(movimiento.creado_en).toLocaleString('es-VE')}</p>
+                            </div>
+                            <div className="text-right">
+                              <p className="font-black">{Number(movimiento.monto_usd) < 0 ? '−' : '+'}${Math.abs(Number(movimiento.monto_usd)).toFixed(2)} USD</p>
+                              <p className="text-slate-500">{formatoMoneda(Math.abs(Number(movimiento.monto_usd)) * billeteraRepartidor.tasaBcv)}</p>
+                              <p className="text-slate-500">Saldo: ${Number(movimiento.saldo_resultante_usd).toFixed(2)} USD</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </>
+              ) : errorBilletera ? (
+                <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs font-semibold text-red-700 dark:bg-red-950/30 dark:text-red-300">{errorBilletera}</p>
+              ) : null}
+            </section>
+
             <section className={`rounded-3xl border p-4 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900/90' : 'border-orange-100 bg-white'}`}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -5260,13 +5566,17 @@ export default function App() {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className={`rounded-full px-3 py-1.5 text-[11px] font-bold ${
-                    disponiblePushRepartidor && !errorUbicacion
+                    billeteraRepartidor?.bloqueado
+                      ? 'bg-red-500/10 text-red-600 dark:text-red-300'
+                      : disponiblePushRepartidor && !errorUbicacion
                       ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                       : repartidorOnline || disponiblePushRepartidor
                         ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
                         : 'bg-slate-500/10 text-slate-500'
                   }`}>
-                    {disponiblePushRepartidor && errorUbicacion
+                    {billeteraRepartidor?.bloqueado
+                      ? 'Deuda bloqueada'
+                      : disponiblePushRepartidor && errorUbicacion
                       ? 'GPS inestable'
                       : disponiblePushRepartidor
                       ? 'Disponible'
@@ -5276,10 +5586,12 @@ export default function App() {
                   </span>
                   <button
                     type="button"
-                    disabled={(repartidorOnline && Boolean(pedidoAsignadoRepartidor)) || cambiandoEstadoRepartidor}
+                    disabled={(repartidorOnline && Boolean(pedidoAsignadoRepartidor)) || (!repartidorOnline && Boolean(billeteraRepartidor?.bloqueado)) || cambiandoEstadoRepartidor}
                     onClick={() => void cambiarEstadoRepartidor()}
                     title={pedidoAsignadoRepartidor
                       ? 'No puedes desconectarte durante una entrega activa'
+                      : billeteraRepartidor?.bloqueado
+                        ? 'Recarga tu billetera para volver a recibir trabajos'
                       : !disponiblePushRepartidor && !repartidorOnline
                         ? 'Activa la ubicación para conectarte'
                         : 'Cambiar disponibilidad'}
@@ -5357,7 +5669,7 @@ export default function App() {
 
                     <div className="space-y-2 text-xs">
                       <p><strong>Cliente:</strong> {pedidoAsignadoRepartidor.cliente_nombre} · {pedidoAsignadoRepartidor.empresa_nombre ? `Empresa · ${pedidoAsignadoRepartidor.empresa_nombre}` : 'Cliente'}</p>
-                      {pedidoAsignadoRepartidor.metodo_pago && pedidoAsignadoRepartidor.metodo_pago !== 'no_aplica' && <p><strong>Pago:</strong> {etiquetaMetodoPago(pedidoAsignadoRepartidor.metodo_pago)} · {pedidoAsignadoRepartidor.estado_pago === 'pagado' ? 'Confirmado' : pedidoAsignadoRepartidor.metodo_pago === 'efectivo' ? 'Pendiente en punto A' : 'Pendiente de revisión'}</p>}
+                      {pedidoAsignadoRepartidor.metodo_pago && pedidoAsignadoRepartidor.metodo_pago !== 'no_aplica' && <p><strong>Pago:</strong> {etiquetaMetodoPago(pedidoAsignadoRepartidor.metodo_pago)} · {pedidoAsignadoRepartidor.estado_pago === 'pagado' ? 'Confirmado' : pedidoAsignadoRepartidor.metodo_pago === 'efectivo' ? 'Pendiente en punto B' : 'Pendiente de revisión'}</p>}
                       <p><strong>Descripción:</strong> {pedidoAsignadoRepartidor.descripcion}</p>
                       <p><strong>Origen (Punto A):</strong> {pedidoAsignadoRepartidor.origen_texto}</p>
                       <p><strong>Destino (Punto B):</strong> {pedidoAsignadoRepartidor.destino_texto}</p>
@@ -5370,9 +5682,7 @@ export default function App() {
                     {pedidoAsignadoRepartidor.estado === 'aceptado' && (
                       <div className="space-y-2">
                         <button onClick={() => cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'entregado_repartidor')} className="w-full bg-[#FF5722] hover:bg-[#F4511E] text-white text-xs font-bold py-3 rounded-xl transition cursor-pointer shadow-sm">
-                          {pedidoAsignadoRepartidor.metodo_pago === 'efectivo' && pedidoAsignadoRepartidor.estado_pago !== 'pagado'
-                            ? 'Confirmar efectivo recibido e iniciar'
-                            : pedidoAsignadoRepartidor.tipo_servicio === 'viajes' ? 'Iniciar viaje' : 'Llegué al Punto A / Retirado'}
+                          {pedidoAsignadoRepartidor.tipo_servicio === 'viajes' ? 'Llegué al Punto A' : 'Llegué al Punto A / Retiré el pedido'}
                         </button>
                         <button
                           type="button"
@@ -5389,9 +5699,21 @@ export default function App() {
                     )}
 
                     {pedidoAsignadoRepartidor.estado === 'entregado_repartidor' && (
-                      <button onClick={() => cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'completado')} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-3 rounded-xl transition cursor-pointer shadow-sm">
-                        Completar Entrega en Punto B
-                      </button>
+                      !pedidoAsignadoRepartidor.cliente_confirmo_punto_a_en ? (
+                        <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                          Llegaste al Punto A. Esperando que el cliente confirme para continuar al Punto B.
+                        </p>
+                      ) : !pedidoAsignadoRepartidor.repartidor_llego_punto_b_en ? (
+                        <button type="button" onClick={() => void cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'llego_punto_b')} className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700">
+                          {pedidoAsignadoRepartidor.metodo_pago === 'efectivo'
+                            ? 'Llegué al Punto B y recibí el efectivo'
+                            : 'Confirmar llegada al Punto B'}
+                        </button>
+                      ) : (
+                        <p role="status" className="rounded-xl bg-emerald-50 p-3 text-xs text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">
+                          Llegada al Punto B confirmada. Esperando que el cliente finalice el servicio.
+                        </p>
+                      )
                     )}
                     {renderChatPedido(pedidoAsignadoRepartidor)}
                   </div>
@@ -6361,8 +6683,57 @@ export default function App() {
             <AdminAccordion
               title="Pagos y configuración"
               darkMode={darkMode}
-              badge={pagosPendientesAdmin.length > 0 ? <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold text-amber-800">{pagosPendientesAdmin.length} pendientes</span> : undefined}
+              badge={pagosPendientesAdmin.length + recargasBilleteraAdmin.length > 0 ? <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold text-amber-800">{pagosPendientesAdmin.length + recargasBilleteraAdmin.length} pendientes</span> : undefined}
             >
+            <div className="mb-6 grid gap-4 lg:grid-cols-2">
+              <form onSubmit={guardarLimiteDeudaAdmin} className={`space-y-3 rounded-3xl border p-5 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-orange-100 bg-white'}`}>
+                <div>
+                  <h3 className="text-base font-black">Límite de deuda del repartidor</h3>
+                  <p className="mt-1 text-xs text-slate-500">Al alcanzar este monto se bloquean nuevos trabajos hasta aprobar una recarga. El valor se aplica en USD.</p>
+                </div>
+                <label className="block text-xs font-bold">
+                  Límite en USD
+                  <input type="number" min="1" max="10000" step="0.01" required value={limiteDeudaAdmin} onChange={event => setLimiteDeudaAdmin(Number(event.target.value))} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`} />
+                  {tasasCambio && <span className="mt-1 block font-normal text-slate-500">Equivale a {formatoMoneda(limiteDeudaAdmin * tasasCambio.bolivaresPorDolar)} · tasa BCV</span>}
+                </label>
+                <button type="submit" className="w-full rounded-xl bg-[#FF5722] py-3 text-xs font-bold text-white">Guardar límite de deuda</button>
+              </form>
+
+              <div className={`space-y-3 rounded-3xl border p-5 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-orange-100 bg-white'}`}>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-black">Recargas de billetera</h3>
+                    <p className="mt-1 text-xs text-slate-500">Verifica el abono en Pago Móvil antes de aprobar.</p>
+                  </div>
+                  <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold text-amber-800">{recargasBilleteraAdmin.length} pendientes</span>
+                </div>
+                {recargasBilleteraAdmin.length === 0 ? (
+                  <p className="rounded-2xl bg-slate-50 p-4 text-xs text-slate-500 dark:bg-slate-950">No hay recargas pendientes.</p>
+                ) : (
+                  <div className="max-h-[32rem] space-y-3 overflow-y-auto pr-1">
+                    {recargasBilleteraAdmin.map(recarga => (
+                      <article id={`admin-recarga-${recarga.id}`} key={recarga.id} className={`space-y-2 rounded-2xl border p-4 ${recargaNotificadaId === recarga.id ? 'ring-2 ring-[#FF5722] ring-offset-2 dark:ring-offset-slate-900' : ''} ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-black">{recarga.repartidor_nombre}</p>
+                            <p className="text-[11px] text-slate-500">{recarga.repartidor_email}</p>
+                          </div>
+                          <p className="text-right text-sm font-black">${Number(recarga.monto_usd).toFixed(2)} USD</p>
+                        </div>
+                        <p className="text-xs">{formatoMoneda(Number(recarga.monto_bs))} · referencia <strong>{recarga.referencia}</strong></p>
+                        <p className="text-[11px] text-slate-500">Saldo actual: ${Number(recarga.saldo_actual_usd).toFixed(2)} USD · tasa registrada: {formatoMoneda(Number(recarga.tasa_bcv))} por USD</p>
+                        <p className="text-[10px] text-slate-500">Enviada {new Date(recarga.creado_en).toLocaleString('es-VE')}</p>
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <button type="button" onClick={() => void revisarRecargaBilletera(recarga.id, 'rechazar')} className="rounded-xl border border-red-200 bg-red-50 py-2.5 text-xs font-bold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">Rechazar</button>
+                          <button type="button" onClick={() => void revisarRecargaBilletera(recarga.id, 'aprobar')} className="rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white">Aprobar y acreditar</button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
             <div className="grid gap-6 lg:grid-cols-2">
               <div className={`space-y-4 rounded-3xl border p-5 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-orange-100 bg-white'}`}>
                 <div>

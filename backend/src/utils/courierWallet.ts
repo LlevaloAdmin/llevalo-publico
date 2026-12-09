@@ -1,0 +1,101 @@
+import type { PoolClient } from 'pg';
+import { pool } from '../db';
+
+let walletTablesReady: Promise<void> | null = null;
+
+export const asegurarTablasBilletera = async (): Promise<void> => {
+  if (!walletTablesReady) {
+    walletTablesReady = pool.query(`
+      CREATE TABLE IF NOT EXISTS configuracion_billetera (
+        id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+        limite_deuda_usd NUMERIC(10, 2) NOT NULL DEFAULT 5
+          CHECK (limite_deuda_usd > 0 AND limite_deuda_usd <= 10000),
+        actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO configuracion_billetera (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+      CREATE TABLE IF NOT EXISTS billeteras_repartidor (
+        repartidor_id INTEGER PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+        saldo_usd NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS recargas_billetera (
+        id SERIAL PRIMARY KEY,
+        repartidor_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        monto_usd NUMERIC(10, 2) NOT NULL CHECK (monto_usd >= 5 AND monto_usd <= 10000),
+        tasa_bcv NUMERIC(14, 4) NOT NULL CHECK (tasa_bcv > 0),
+        monto_bs NUMERIC(14, 2) NOT NULL CHECK (monto_bs > 0),
+        referencia VARCHAR(10) NOT NULL,
+        estado VARCHAR(20) NOT NULL DEFAULT 'pendiente'
+          CHECK (estado IN ('pendiente', 'aprobada', 'rechazada')),
+        revisado_por INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+        creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        revisado_en TIMESTAMPTZ
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS recargas_billetera_pendiente_repartidor_idx
+        ON recargas_billetera(repartidor_id) WHERE estado = 'pendiente';
+
+      CREATE TABLE IF NOT EXISTS movimientos_billetera (
+        id BIGSERIAL PRIMARY KEY,
+        repartidor_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        tipo VARCHAR(30) NOT NULL CHECK (tipo IN ('comision_efectivo', 'recarga')),
+        monto_usd NUMERIC(12, 2) NOT NULL,
+        saldo_resultante_usd NUMERIC(12, 2) NOT NULL,
+        pedido_id INTEGER REFERENCES pedidos(id) ON DELETE SET NULL,
+        recarga_id INTEGER REFERENCES recargas_billetera(id) ON DELETE SET NULL,
+        actor_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+        detalle VARCHAR(250) NOT NULL,
+        creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS movimientos_billetera_comision_pedido_idx
+        ON movimientos_billetera(pedido_id) WHERE tipo = 'comision_efectivo';
+      CREATE UNIQUE INDEX IF NOT EXISTS movimientos_billetera_recarga_idx
+        ON movimientos_billetera(recarga_id) WHERE tipo = 'recarga';
+    `).then(() => undefined).catch(error => {
+      walletTablesReady = null;
+      console.error('Error preparando la billetera de repartidores:', error);
+      throw error;
+    });
+  }
+  await walletTablesReady;
+};
+
+export const registrarComisionEfectivo = async (
+  client: PoolClient,
+  repartidorId: number,
+  pedidoId: number,
+  montoUsd: number
+): Promise<number> => {
+  if (!Number.isFinite(montoUsd) || montoUsd <= 0) return 0;
+  const existente = await client.query(
+    `SELECT saldo_resultante_usd FROM movimientos_billetera
+     WHERE pedido_id = $1 AND tipo = 'comision_efectivo'`,
+    [pedidoId]
+  );
+  if (existente.rows[0]) return Number(existente.rows[0].saldo_resultante_usd);
+
+  await client.query(
+    `INSERT INTO billeteras_repartidor (repartidor_id)
+     VALUES ($1) ON CONFLICT (repartidor_id) DO NOTHING`,
+    [repartidorId]
+  );
+  const saldoActual = await client.query(
+    'SELECT saldo_usd FROM billeteras_repartidor WHERE repartidor_id = $1 FOR UPDATE',
+    [repartidorId]
+  );
+  const saldoNuevo = Number((Number(saldoActual.rows[0].saldo_usd) - montoUsd).toFixed(2));
+  await client.query(
+    `UPDATE billeteras_repartidor
+     SET saldo_usd = $2, actualizado_en = CURRENT_TIMESTAMP
+     WHERE repartidor_id = $1`,
+    [repartidorId, saldoNuevo]
+  );
+  await client.query(
+    `INSERT INTO movimientos_billetera
+     (repartidor_id, tipo, monto_usd, saldo_resultante_usd, pedido_id, detalle)
+     VALUES ($1, 'comision_efectivo', $2, $3, $4, $5)`,
+    [repartidorId, -montoUsd, saldoNuevo, pedidoId, `Comisión del pedido ${pedidoId} pagado en efectivo`]
+  );
+  return saldoNuevo;
+};

@@ -11,8 +11,9 @@ interface PushTarget {
 }
 
 interface PushEvent {
-  kind: 'driver_order' | 'driver_update' | 'admin_payment_pending' | 'admin_ad_pending';
+  kind: 'driver_order' | 'driver_update' | 'admin_payment_pending' | 'admin_wallet_pending' | 'admin_ad_pending';
   orderId?: number;
+  walletTopUpId?: number;
   adId?: number;
   title: string;
   body: string;
@@ -99,7 +100,8 @@ const sendToTargets = async (targets: PushTarget[], event: PushEvent): Promise<v
   const remainingSeconds = event.deadline
     ? Math.max(1, Math.ceil((Date.parse(event.deadline) - Date.now()) / 1000))
     : undefined;
-  const ttlSeconds = event.kind === 'admin_payment_pending' || event.kind === 'admin_ad_pending'
+  const ttlSeconds = event.kind === 'admin_payment_pending'
+    || event.kind === 'admin_wallet_pending' || event.kind === 'admin_ad_pending'
     ? 604_800
     : remainingSeconds ?? 60;
   const messageData: Record<string, string> = {
@@ -108,6 +110,7 @@ const sendToTargets = async (targets: PushTarget[], event: PushEvent): Promise<v
     body: event.body
   };
   if (event.orderId !== undefined) messageData.orderId = String(event.orderId);
+  if (event.walletTopUpId !== undefined) messageData.walletTopUpId = String(event.walletTopUpId);
   if (event.adId !== undefined) messageData.adId = String(event.adId);
   if (event.serviceType) messageData.serviceType = event.serviceType;
   if (event.deadline) messageData.deadline = event.deadline;
@@ -210,6 +213,27 @@ export const notifyAdminsOfPendingPayment = async (pedido: {
     orderId: pedido.id,
     title: `Pago ${pedido.metodoPago === 'binance' ? 'Binance Pay' : 'móvil'} por verificar`,
     body: `Pedido ${codigoPedido(pedido.id)} · Revisa el comprobante de ${pedido.metodoPago === 'binance' ? 'Binance Pay' : 'Pago Móvil'}.`
+  });
+};
+
+export const notifyAdminsOfPendingWalletTopUp = async (recarga: {
+  id: number;
+  repartidorId: number;
+  montoUsd: number;
+}): Promise<void> => {
+  await ensurePushTargetsTable();
+  const result = await pool.query(
+    `SELECT d.token, d.platform
+     FROM notification_devices d
+     JOIN usuarios u ON u.id = d.user_id
+     WHERE u.es_admin = TRUE AND u.id <> $1`,
+    [recarga.repartidorId]
+  );
+  await sendToTargets(result.rows, {
+    kind: 'admin_wallet_pending',
+    walletTopUpId: recarga.id,
+    title: 'Recarga de billetera por verificar',
+    body: `Recarga #${recarga.id} · $${recarga.montoUsd.toFixed(2)} USD. Revisa el Pago Móvil.`
   });
 };
 

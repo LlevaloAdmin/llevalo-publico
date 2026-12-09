@@ -21,6 +21,7 @@ import advertisingRoutes from './routes/advertising';
 import businessRoutes from './routes/empresa';
 import campaignRoutes from './routes/campanas';
 import supportRoutes from './routes/support';
+import walletRoutes from './routes/billetera';
 
 const app = express();
 app.set('trust proxy', TRUST_PROXY_HOPS);
@@ -34,6 +35,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/pedidos', pedidosRoutes);
 app.use('/api/pagos', pagosRoutes);
+app.use('/api/billetera', walletRoutes);
 app.use('/api/reviews', reviewsRoutes);
 app.use('/api/maps', mapsRoutes);
 app.use('/api/anuncios', advertisingRoutes);
