@@ -218,7 +218,7 @@ router.get('/profile/:id', async (req: Request, res: Response): Promise<any> => 
   try {
     await ensureReviewsTable();
     const result = await pool.query(
-      `SELECT u.id, u.nombre, u.rol, u.foto, u.vehiculo,
+      `SELECT u.id, u.nombre, u.rol, u.foto, u.vehiculo, u.vehiculo_foto,
               CASE WHEN u.rol = 'repartidor' THEN pedido_perfil.tipo_vehiculo ELSE u.tipo_vehiculo END AS tipo_vehiculo,
               CASE WHEN u.rol = 'repartidor' AND pedido_perfil.tipo_vehiculo = 'moto' THEN 1
                    WHEN EXISTS (
@@ -316,6 +316,7 @@ router.get('/profile/:id', async (req: Request, res: Response): Promise<any> => 
         rol: profile.rol,
         foto: profile.foto || '',
         vehiculo: profile.vehiculo || '',
+        vehiculo_foto: profile.vehiculo_foto || '',
         tipo_vehiculo: profile.tipo_vehiculo || 'moto',
         pasajeros_max: profile.pasajeros_max == null ? null : Number(profile.pasajeros_max),
         peso_maximo_kg: profile.peso_maximo_kg == null ? null : Number(profile.peso_maximo_kg),

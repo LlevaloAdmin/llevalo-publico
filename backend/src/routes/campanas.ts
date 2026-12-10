@@ -6,6 +6,11 @@ import { calcularDescuentoCampana, asegurarTablasCampanas, type CampaignRow } fr
 import { puntoEnSanDiego } from '../utils/business';
 import { tablasPedidosListas } from './pedidos';
 import { registrarActividadDirecta } from '../utils/activity';
+import {
+  actualizarProgresoCampanasRepartidor,
+  asegurarTablasCampanasRepartidor,
+  type CourierCampaignRow
+} from '../utils/courierCampaigns';
 
 const router = Router();
 const MAX_IMAGE_BYTES = 650 * 1024;
@@ -37,6 +42,142 @@ const imageFromData = (value: unknown): { mime: string; data: Buffer } | null =>
   const data = Buffer.from(match[2], 'base64');
   return data.length > 0 && data.length <= MAX_IMAGE_BYTES ? { mime: match[1], data } : null;
 };
+
+router.get('/admin/repartidores', requireAuth, requireAdmin, async (_req: Request, res: Response): Promise<void> => {
+  try {
+    await tablasPedidosListas;
+    await asegurarTablasCampanasRepartidor();
+    const result = await pool.query<CourierCampaignRow & { recompensas_emitidas: number }>(
+      `SELECT c.*,
+              (SELECT COUNT(*)::integer FROM recompensas_campana_repartidor r
+               WHERE r.campana_id = c.id) AS recompensas_emitidas
+       FROM campanas_repartidor c
+       ORDER BY c.creado_en DESC, c.id DESC`
+    );
+    res.json({
+      campanas: result.rows.map(campaign => ({
+        id: campaign.id,
+        titulo: campaign.titulo,
+        descripcion: campaign.descripcion,
+        metrica: campaign.metrica,
+        objetivo: campaign.objetivo,
+        recompensaUsd: Number(campaign.recompensa_usd),
+        activa: campaign.activa,
+        recompensasEmitidas: Number(campaign.recompensas_emitidas)
+      }))
+    });
+  } catch (error) {
+    console.error('No se pudieron cargar las campañas de repartidores:', error);
+    res.status(500).json({ error: 'No se pudieron cargar las campañas de repartidores.' });
+  }
+});
+
+router.post('/admin/repartidores', requireAuth, requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
+  const titulo = typeof req.body?.titulo === 'string' ? req.body.titulo.trim() : '';
+  const descripcion = typeof req.body?.descripcion === 'string' ? req.body.descripcion.trim() : '';
+  const metrica = req.body?.metrica;
+  const objetivo = Number(req.body?.objetivo);
+  const recompensa = Number(req.body?.recompensaUsd);
+  if (!titulo || titulo.length > 100 || descripcion.length > 500
+    || (metrica !== 'completed_trips' && metrica !== 'diamond_days')
+    || !Number.isSafeInteger(objetivo) || objetivo < 1 || objetivo > 100_000
+    || !Number.isFinite(recompensa) || recompensa < 0.01 || recompensa > 100_000) {
+    res.status(400).json({ error: 'Revisa el nombre, la meta y el saldo de recompensa.' });
+    return;
+  }
+  try {
+    await tablasPedidosListas;
+    await asegurarTablasCampanasRepartidor();
+    const result = await pool.query<CourierCampaignRow>(
+      `INSERT INTO campanas_repartidor (titulo, descripcion, metrica, objetivo, recompensa_usd)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [titulo, descripcion, metrica, objetivo, recompensa]
+    );
+    if (req.authUser?.id) {
+      await registrarActividadDirecta(
+        req.authUser.id,
+        'admin',
+        'campana_repartidor_creada',
+        `Creó la campaña ${titulo} para repartidores.`
+      );
+    }
+    const campaign = result.rows[0];
+    res.status(201).json({
+      campana: {
+        id: campaign.id,
+        titulo: campaign.titulo,
+        descripcion: campaign.descripcion,
+        metrica: campaign.metrica,
+        objetivo: campaign.objetivo,
+        recompensaUsd: Number(campaign.recompensa_usd),
+        activa: campaign.activa,
+        recompensasEmitidas: 0
+      }
+    });
+  } catch (error) {
+    console.error('No se pudo crear la campaña de repartidores:', error);
+    res.status(500).json({ error: 'No se pudo crear la campaña de repartidores.' });
+  }
+});
+
+router.put('/admin/repartidores/:id/estado', requireAuth, requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
+  const id = idFromParam(req.params.id);
+  const activa = req.body?.activa;
+  if (!id || typeof activa !== 'boolean') {
+    res.status(400).json({ error: 'La campaña o el estado indicados no son válidos.' });
+    return;
+  }
+  try {
+    await tablasPedidosListas;
+    await asegurarTablasCampanasRepartidor();
+    const result = await pool.query<CourierCampaignRow>(
+      `UPDATE campanas_repartidor
+       SET activa = $2,
+           activada_en = CASE WHEN $2 THEN CURRENT_TIMESTAMP ELSE activada_en END,
+           actualizado_en = CURRENT_TIMESTAMP
+       WHERE id = $1 RETURNING *`,
+      [id, activa]
+    );
+    if (!result.rows[0]) {
+      res.status(404).json({ error: 'No se encontró la campaña de repartidores.' });
+      return;
+    }
+    if (!activa) {
+      await pool.query('DELETE FROM progreso_campana_repartidor WHERE campana_id = $1', [id]);
+    }
+    res.json({ campana: { id, activa: result.rows[0].activa } });
+  } catch (error) {
+    console.error('No se pudo cambiar el estado de la campaña de repartidores:', error);
+    res.status(500).json({ error: 'No se pudo cambiar el estado de la campaña.' });
+  }
+});
+
+router.get('/repartidor/activas', requireAuth, requireRole('repartidor'), async (req: Request, res: Response): Promise<void> => {
+  const repartidorId = req.authUser?.id;
+  if (!repartidorId) {
+    res.status(401).json({ error: 'Sesión inválida.' });
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await tablasPedidosListas;
+    await asegurarTablasCampanasRepartidor();
+    await client.query('BEGIN');
+    const campanas = await actualizarProgresoCampanasRepartidor(client, repartidorId);
+    await client.query('COMMIT');
+    res.json({ campanas });
+  } catch (error) {
+    console.error('No se pudo consultar el progreso de campañas del repartidor:', error);
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      console.error('No se pudo revertir la consulta de campañas del repartidor:', rollbackError);
+    }
+    res.status(500).json({ error: 'No se pudo consultar el progreso de tus recompensas.' });
+  } finally {
+    client.release();
+  }
+});
 
 const viewCampaign = (row: CampaignRow) => ({
   id: row.id,

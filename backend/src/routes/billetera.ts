@@ -22,16 +22,18 @@ const obtenerId = (value: string | string[] | undefined): number | null => {
 router.use(requireAuth);
 
 router.get('/', requireRole('repartidor'), async (req: Request, res: Response): Promise<any> => {
+  const repartidorId = req.authUser?.id;
+  if (!repartidorId) return res.status(401).json({ error: 'Sesión inválida.' });
   try {
     await tablasPedidosListas;
     await asegurarTablasBilletera();
+    await pool.query(
+      `INSERT INTO billeteras_repartidor (repartidor_id) VALUES ($1)
+       ON CONFLICT (repartidor_id) DO NOTHING`,
+      [repartidorId]
+    );
     const [wallet, config, bank, pending, history, rates] = await Promise.all([
-      pool.query(
-        `INSERT INTO billeteras_repartidor (repartidor_id) VALUES ($1)
-         ON CONFLICT (repartidor_id) DO UPDATE SET actualizado_en = billeteras_repartidor.actualizado_en
-         RETURNING saldo_usd`,
-        [req.authUser?.id]
-      ),
+      pool.query('SELECT saldo_usd FROM billeteras_repartidor WHERE repartidor_id = $1', [repartidorId]),
       pool.query('SELECT limite_deuda_usd FROM configuracion_billetera WHERE id = 1'),
       pool.query('SELECT banco, telefono, cedula, titular FROM configuracion_pago_movil WHERE id = 1'),
       pool.query(
@@ -39,13 +41,13 @@ router.get('/', requireRole('repartidor'), async (req: Request, res: Response): 
          FROM recargas_billetera
          WHERE repartidor_id = $1 AND estado = 'pendiente'
          ORDER BY creado_en DESC LIMIT 1`,
-        [req.authUser?.id]
+        [repartidorId]
       ),
       pool.query(
         `SELECT tipo, monto_usd, saldo_resultante_usd, pedido_id, detalle, creado_en
          FROM movimientos_billetera WHERE repartidor_id = $1
          ORDER BY creado_en DESC, id DESC LIMIT 30`,
-        [req.authUser?.id]
+        [repartidorId]
       ),
       obtenerTasasCambio()
     ]);

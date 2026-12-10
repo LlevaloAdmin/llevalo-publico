@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { pool } from '../db';
 import { adminActionRateLimit } from '../middleware/rateLimits';
 import { requireAdmin, requireAuth, requireRole } from '../middleware/auth';
-import { asegurarTablasEmpresa, puntoEnSanDiego, type BusinessProfile } from '../utils/business';
+import { asegurarTablasEmpresa, puntoEnVenezuela, type BusinessProfile } from '../utils/business';
 
 const router = Router();
 router.use(requireAuth);
@@ -39,8 +39,8 @@ router.put('/me', requireRole('cliente'), adminActionRateLimit, async (req: Requ
     || !nombre || nombre.length > 100
     || !direccion || direccion.length > 300
     || indicaciones.length > 300
-    || !puntoEnSanDiego(lat, lon)) {
-    res.status(400).json({ error: 'Completa el nombre, la dirección y una ubicación dentro del municipio San Diego.' });
+    || !puntoEnVenezuela(lat, lon)) {
+    res.status(400).json({ error: 'Completa el nombre, la dirección y una ubicación dentro de Venezuela.' });
     return;
   }
 

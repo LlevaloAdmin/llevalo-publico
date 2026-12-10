@@ -5,6 +5,7 @@ import { convertirImagenAnuncio } from './advertising';
 type BeneficioCampana = 'free_service' | 'fixed_discount' | 'percentage_discount' | 'banner';
 type AudienciaCampana = 'all' | 'customers' | 'businesses';
 type ServicioCampana = 'all' | 'envios' | 'viajes';
+type MetricaCampanaRepartidor = 'completed_trips' | 'diamond_days';
 
 interface CampanaAdmin {
   id: number;
@@ -19,10 +20,20 @@ interface CampanaAdmin {
   presupuestoTotal: number;
   presupuestoDisponible: number;
   soloCuentasNuevas: boolean;
-  requiereSanDiego: boolean;
   activa: boolean;
   imagenUrl: string | null;
   destinoUrl: string;
+}
+
+interface CampanaRepartidorAdmin {
+  id: number;
+  titulo: string;
+  descripcion: string;
+  metrica: MetricaCampanaRepartidor;
+  objetivo: number;
+  recompensaUsd: number;
+  activa: boolean;
+  recompensasEmitidas: number;
 }
 
 interface CampaignAdminPanelProps {
@@ -43,17 +54,17 @@ const campaignBody = (
   usosPorCuenta: number,
   presupuestoTotal: number,
   soloCuentasNuevas: boolean,
-  requiereSanDiego: boolean,
   destinoUrl: string,
   imagen?: string
 ) => ({
   titulo, descripcion, beneficio, audiencia, servicio, descuento, descuentoMaximo,
-  usosPorCuenta, presupuestoTotal, soloCuentasNuevas, requiereSanDiego, destinoUrl,
+  usosPorCuenta, presupuestoTotal, soloCuentasNuevas, requiereSanDiego: false, destinoUrl,
   ...(imagen ? { imagen } : {})
 });
 
 export function CampaignAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest, onUpdated }: CampaignAdminPanelProps) {
   const [campaigns, setCampaigns] = useState<CampanaAdmin[]>([]);
+  const [driverCampaigns, setDriverCampaigns] = useState<CampanaRepartidorAdmin[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -65,7 +76,6 @@ export function CampaignAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest,
   const [uses, setUses] = useState('2');
   const [budget, setBudget] = useState('');
   const [newAccountsOnly, setNewAccountsOnly] = useState(true);
-  const [sanDiegoOnly, setSanDiegoOnly] = useState(true);
   const [destination, setDestination] = useState('https://llevalo.vercel.app/');
   const [image, setImage] = useState('');
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -73,15 +83,29 @@ export function CampaignAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest,
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [driverTitle, setDriverTitle] = useState('');
+  const [driverDescription, setDriverDescription] = useState('');
+  const [driverMetric, setDriverMetric] = useState<MetricaCampanaRepartidor>('completed_trips');
+  const [driverGoal, setDriverGoal] = useState('10');
+  const [driverReward, setDriverReward] = useState('5');
+  const [savingDriverCampaign, setSavingDriverCampaign] = useState(false);
 
   const loadCampaigns = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const response = await authenticatedRequest(`${apiBaseUrl}/api/campanas/admin`);
-      const data: { campanas?: CampanaAdmin[]; error?: string } = await response.json();
+      const [response, driverResponse] = await Promise.all([
+        authenticatedRequest(`${apiBaseUrl}/api/campanas/admin`),
+        authenticatedRequest(`${apiBaseUrl}/api/campanas/admin/repartidores`)
+      ]);
+      const [data, driverData]: [
+        { campanas?: CampanaAdmin[]; error?: string },
+        { campanas?: CampanaRepartidorAdmin[]; error?: string }
+      ] = await Promise.all([response.json(), driverResponse.json()]);
       if (!response.ok) throw new Error(data.error || 'No se pudieron cargar las campañas.');
+      if (!driverResponse.ok) throw new Error(driverData.error || 'No se pudieron cargar los bonos de repartidores.');
       setCampaigns(Array.isArray(data.campanas) ? data.campanas : []);
+      setDriverCampaigns(Array.isArray(driverData.campanas) ? driverData.campanas : []);
     } catch (requestError) {
       console.error('No se pudieron cargar las campañas:', requestError);
       setError(requestError instanceof Error ? requestError.message : 'No se pudieron cargar las campañas.');
@@ -106,7 +130,6 @@ export function CampaignAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest,
     setUses(String(campaign.usosPorCuenta));
     setBudget('');
     setNewAccountsOnly(campaign.soloCuentasNuevas);
-    setSanDiegoOnly(campaign.requiereSanDiego);
     setDestination(campaign.destinoUrl);
     setImage('');
     if (imageInputRef.current) imageInputRef.current.value = '';
@@ -125,7 +148,6 @@ export function CampaignAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest,
     setUses('2');
     setBudget('');
     setNewAccountsOnly(true);
-    setSanDiegoOnly(true);
     setDestination('https://llevalo.vercel.app/');
     setImage('');
     setError('');
@@ -142,7 +164,7 @@ export function CampaignAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest,
       const payload = campaignBody(
         title.trim(), description.trim(), benefit, audience, service,
         Number(discount), Number(maxDiscount), Number(uses), Number(budget || 0),
-        newAccountsOnly, sanDiegoOnly, destination, image || undefined
+        newAccountsOnly, destination, image || undefined
       );
       if (editingId === null) {
         const response = await authenticatedRequest(`${apiBaseUrl}/api/campanas/admin`, {
@@ -215,6 +237,59 @@ export function CampaignAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest,
     }
   };
 
+  const saveDriverCampaign = async (event: FormEvent) => {
+    event.preventDefault();
+    setSavingDriverCampaign(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await authenticatedRequest(`${apiBaseUrl}/api/campanas/admin/repartidores`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          titulo: driverTitle.trim(),
+          descripcion: driverDescription.trim(),
+          metrica: driverMetric,
+          objetivo: Number(driverGoal),
+          recompensaUsd: Number(driverReward)
+        })
+      });
+      const data: { error?: string } = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo crear el bono.');
+      setDriverTitle('');
+      setDriverDescription('');
+      setDriverMetric('completed_trips');
+      setDriverGoal('10');
+      setDriverReward('5');
+      setMessage('Bono creado en pausa. Actívalo cuando quieras iniciar la meta.');
+      await loadCampaigns();
+    } catch (requestError) {
+      console.error('No se pudo crear el bono de repartidor:', requestError);
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo crear el bono.');
+    } finally {
+      setSavingDriverCampaign(false);
+    }
+  };
+
+  const toggleDriverCampaign = async (campaign: CampanaRepartidorAdmin) => {
+    setError('');
+    setMessage('');
+    try {
+      const response = await authenticatedRequest(`${apiBaseUrl}/api/campanas/admin/repartidores/${campaign.id}/estado`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activa: !campaign.activa })
+      });
+      const data: { error?: string } = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo cambiar el estado del bono.');
+      setMessage(`Bono ${campaign.activa ? 'pausado' : 'activado'}.`);
+      await loadCampaigns();
+    } catch (requestError) {
+      console.error('No se pudo cambiar el estado del bono:', requestError);
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo cambiar el estado del bono.');
+    }
+  };
+
   const selectImage = async (file?: File) => {
     if (!file) return;
     try {
@@ -268,7 +343,6 @@ export function CampaignAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest,
         <label className="block text-xs font-bold">Descripción<textarea maxLength={500} rows={2} value={description} onChange={event => setDescription(event.target.value)} className={field} /></label>
         <div className="flex flex-wrap gap-4 text-xs">
           <label className="inline-flex items-center gap-2"><input type="checkbox" checked={newAccountsOnly} onChange={event => setNewAccountsOnly(event.target.checked)} className="accent-[#FF5722]" />Solo cuentas nuevas</label>
-          <label className="inline-flex items-center gap-2"><input type="checkbox" checked={sanDiegoOnly} onChange={event => setSanDiegoOnly(event.target.checked)} className="accent-[#FF5722]" />Ambos puntos dentro de San Diego</label>
         </div>
         {benefit === 'banner' && !editingId && <label className="block text-xs font-bold">Imagen del banner<input ref={imageInputRef} required type="file" accept="image/jpeg,image/png,image/webp" onChange={event => void selectImage(event.target.files?.[0])} className="mt-2 block w-full text-xs" /></label>}
         {image && <p className="text-[10px] font-semibold text-emerald-600">Imagen optimizada y lista.</p>}
@@ -277,6 +351,59 @@ export function CampaignAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest,
           {saving ? 'Guardando…' : editingId ? 'Guardar reglas' : 'Crear en pausa'}
         </button>
       </form>
+
+      <section className={`space-y-3 rounded-2xl border p-4 ${card}`}>
+        <div>
+          <h3 className="text-sm font-black">Bonos para repartidores</h3>
+          <p className="mt-1 text-[11px] text-slate-500">Acredita saldo automáticamente al cumplir viajes completados o mantener el rango Diamante. El periodo inicia al activar el bono.</p>
+        </div>
+        <form onSubmit={saveDriverCampaign} className="grid gap-3 sm:grid-cols-2">
+          <label className="text-xs font-bold sm:col-span-2">Nombre del bono
+            <input required maxLength={100} value={driverTitle} onChange={event => setDriverTitle(event.target.value)} className={field} />
+          </label>
+          <label className="text-xs font-bold">Meta
+            <select value={driverMetric} onChange={event => setDriverMetric(event.target.value as MetricaCampanaRepartidor)} className={field}>
+              <option value="completed_trips">Viajes y envíos completados</option>
+              <option value="diamond_days">Días consecutivos en rango Diamante</option>
+            </select>
+          </label>
+          <label className="text-xs font-bold">{driverMetric === 'completed_trips' ? 'Servicios completados' : 'Días consecutivos'}
+            <input required type="number" min="1" max="100000" step="1" value={driverGoal} onChange={event => setDriverGoal(event.target.value)} className={field} />
+          </label>
+          <label className="text-xs font-bold">Saldo a regalar (USD)
+            <input required type="number" min="0.01" max="100000" step="0.01" value={driverReward} onChange={event => setDriverReward(event.target.value)} className={field} />
+          </label>
+          <label className="text-xs font-bold sm:col-span-2">Descripción
+            <textarea maxLength={500} rows={2} value={driverDescription} onChange={event => setDriverDescription(event.target.value)} className={field} />
+          </label>
+          <button type="submit" disabled={savingDriverCampaign} className="rounded-xl bg-emerald-600 px-4 py-3 text-xs font-black text-white disabled:opacity-50 sm:col-span-2">
+            {savingDriverCampaign ? 'Guardando…' : 'Crear bono en pausa'}
+          </button>
+        </form>
+        {driverCampaigns.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700">Aún no hay bonos para repartidores.</p>
+        ) : (
+          <div className="space-y-2">
+            {driverCampaigns.map(campaign => (
+              <article key={campaign.id} className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-slate-50'}`}>
+                <div>
+                  <p className="text-xs font-black">{campaign.titulo}</p>
+                  <p className="mt-1 text-[10px] text-slate-500">
+                    {campaign.metrica === 'completed_trips'
+                      ? `${campaign.objetivo} servicios completados`
+                      : `${campaign.objetivo} días consecutivos en Diamante`}
+                    {' · '}Saldo ${campaign.recompensaUsd.toFixed(2)} USD · {campaign.recompensasEmitidas} entregados
+                  </p>
+                  {campaign.descripcion && <p className="mt-1 text-[10px] text-slate-500">{campaign.descripcion}</p>}
+                </div>
+                <button type="button" onClick={() => void toggleDriverCampaign(campaign)} className={`rounded-xl px-3 py-2 text-[10px] font-black text-white ${campaign.activa ? 'bg-slate-600' : 'bg-emerald-600'}`}>
+                  {campaign.activa ? 'Pausar' : 'Activar'}
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs font-bold text-slate-500">{campaigns.length} campañas</p>
@@ -293,7 +420,7 @@ export function CampaignAdminPanel({ apiBaseUrl, darkMode, authenticatedRequest,
                   <h4 className="flex items-center gap-2 text-sm font-black"><Megaphone size={16} className="text-[#FF5722]" />{campaign.titulo}</h4>
                   <p className="mt-1 text-[11px] text-slate-500">{campaign.descripcion}</p>
                   <p className="mt-2 flex items-center gap-1 text-[11px] font-semibold"><Wallet size={13} />Presupuesto disponible: ${campaign.presupuestoDisponible.toFixed(2)} / ${campaign.presupuestoTotal.toFixed(2)}</p>
-                  <p className="mt-1 text-[10px] text-slate-500">{campaign.beneficio.replaceAll('_', ' ')} · {campaign.usosPorCuenta} usos por cuenta{campaign.requiereSanDiego ? ' · San Diego' : ''}</p>
+                  <p className="mt-1 text-[10px] text-slate-500">{campaign.beneficio.replaceAll('_', ' ')} · {campaign.usosPorCuenta} usos por cuenta</p>
                 </div>
                 <div className="flex shrink-0 gap-2">
                   {campaign.beneficio !== 'banner' && <button type="button" onClick={() => loadForEditing(campaign)} className={`rounded-xl border px-3 py-2 text-[11px] font-bold ${darkMode ? 'border-slate-700' : 'border-slate-200'}`}>Editar reglas</button>}

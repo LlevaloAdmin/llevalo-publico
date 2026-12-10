@@ -13,9 +13,13 @@ import { codigoPedido } from '../utils/orderCode';
 import { desfaseHorarioValido, fechaIsoValida, horaPedidoValida } from '../utils/orderSearch';
 import { sanitizarPedidoParaUsuario } from '../utils/orderPrivacy';
 import { notifyAdminsOfPendingPayment, notifyDriverOfUpdate, notifyDriversOfNewOrder } from '../utils/pushNotifications';
-import { asegurarTablasEmpresa, puntoEnSanDiego } from '../utils/business';
+import { asegurarTablasEmpresa, puntoEnVenezuela } from '../utils/business';
 import { asegurarTablasCampanas, calcularDescuentoCampana, liberarReservaCampana, completarReservaCampana, type CampaignRow } from '../utils/campaigns';
 import { asegurarTablasBilletera, registrarComisionEfectivo } from '../utils/courierWallet';
+import {
+  actualizarProgresoCampanasRepartidor,
+  asegurarTablasCampanasRepartidor
+} from '../utils/courierCampaigns';
 
 const router = Router();
 const gzipAsync = promisify(gzip);
@@ -177,6 +181,15 @@ const initTables = async () => {
         CHECK (pasajeros_max BETWEEN 1 AND 8);
       ALTER TABLE postulaciones ADD COLUMN IF NOT EXISTS peso_maximo_kg NUMERIC(8,2)
         CHECK (peso_maximo_kg > 0 AND peso_maximo_kg <= 2000);
+
+      CREATE TABLE IF NOT EXISTS repartidor_ubicaciones (
+        repartidor_id INTEGER PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+        lat DOUBLE PRECISION NOT NULL,
+        lon DOUBLE PRECISION NOT NULL,
+        actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS repartidor_ubicaciones_actualizado_idx
+        ON repartidor_ubicaciones(actualizado_en DESC);
 
       CREATE TABLE IF NOT EXISTS historial_pagos (
         id SERIAL PRIMARY KEY,
@@ -674,6 +687,10 @@ router.post('/', requireRole('cliente'), async (req: Request, res: Response): Pr
   const comisionPorcentaje = comisionPorTipoVehiculo(tipoVehiculoCalculado, tarifas);
   const gananciaRepartidor = calcularGananciaRepartidor(montoCalculado, comisionPorcentaje);
 
+  if (!puntoEnVenezuela(origenLat, origenLon) || !puntoEnVenezuela(destinoLat, destinoLon)) {
+    return res.status(400).json({ error: 'El origen y el destino deben estar dentro de Venezuela.' });
+  }
+
   if (!serviciosPermitidos.includes(tipo_servicio) || !tipoVehiculo
     || typeof descripcion !== 'string' || !descripcion.trim() || descripcion.length > 500
     || !origenTexto || origenTexto.length > 300
@@ -753,8 +770,7 @@ router.post('/', requireRole('cliente'), async (req: Request, res: Response): Pr
           && new Date(cliente.rows[0].cuenta_creada_en).getTime() < new Date(campanaUsada.creado_en).getTime())
         || (campanaUsada.servicio !== 'all'
           && campanaUsada.servicio !== (tipo_servicio === 'viajes' ? 'viajes' : 'envios'))
-        || (campanaUsada.requiere_san_diego && (!puntoEnSanDiego(origenLat, origenLon)
-          || !puntoEnSanDiego(destinoLat, destinoLon)))) {
+        ) {
         await client.query('ROLLBACK');
         return res.status(409).json({ error: 'Esta promoción no está disponible para esta solicitud o ubicación.' });
       }
@@ -966,6 +982,40 @@ router.get('/historial/repartidor', requireRole('repartidor'), async (req: Reque
   }
 });
 
+router.put('/ubicacion-disponible', requireRole('repartidor'), async (req: Request, res: Response): Promise<any> => {
+  const authUser = req.authUser;
+  const lat = Number(req.body?.lat);
+  const lon = Number(req.body?.lon);
+  if (!authUser || !puntoEnVenezuela(lat, lon)) {
+    return res.status(400).json({ error: 'La ubicación compartida debe estar dentro de Venezuela.' });
+  }
+  try {
+    await tablasPedidosListas;
+    await pool.query(
+      `INSERT INTO repartidor_ubicaciones (repartidor_id, lat, lon, actualizado_en)
+       VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+       ON CONFLICT (repartidor_id) DO UPDATE
+       SET lat = EXCLUDED.lat, lon = EXCLUDED.lon, actualizado_en = CURRENT_TIMESTAMP`,
+      [authUser.id, lat, lon]
+    );
+    res.json({ mensaje: 'Ubicación actualizada.' });
+  } catch (error) {
+    console.error('No se pudo actualizar la ubicación disponible del repartidor:', error);
+    res.status(500).json({ error: 'No se pudo actualizar tu ubicación para encontrar trabajos cercanos.' });
+  }
+});
+
+router.delete('/ubicacion-disponible', requireRole('repartidor'), async (req: Request, res: Response): Promise<any> => {
+  try {
+    await tablasPedidosListas;
+    await pool.query('DELETE FROM repartidor_ubicaciones WHERE repartidor_id = $1', [req.authUser?.id]);
+    res.json({ mensaje: 'Ubicación retirada de la búsqueda de trabajos cercanos.' });
+  } catch (error) {
+    console.error('No se pudo retirar la ubicación disponible del repartidor:', error);
+    res.status(500).json({ error: 'No se pudo retirar tu ubicación compartida.' });
+  }
+});
+
 router.get('/', async (req: Request, res: Response): Promise<any> => {
   const authUser = req.authUser;
   if (!authUser) return res.status(401).json({ error: 'Sesión inválida.' });
@@ -982,22 +1032,34 @@ router.get('/', async (req: Request, res: Response): Promise<any> => {
         [authUser.id]
       )
       : await pool.query(
-        `SELECT id, cliente_id, cliente_nombre, empresa_nombre, tipo_servicio, tipo_vehiculo, descripcion,
-                origen_texto, origen_lat, origen_lon, destino_texto, destino_lat, destino_lon,
-                distancia_km, tiempo_min, tarifa_repartidor AS tarifa, metodo_pago, estado_pago, estado, repartidor_id, repartidor_nombre,
-                repartidor_vehiculo, repartidor_placa, repartidor_foto, repartidor_vehiculo_foto,
-                repartidor_calificacion, repartidor_lat, repartidor_lon, creado_en, publicado_en,
-                iniciado_en, repartidor_llego_punto_a_en, cliente_confirmo_punto_a_en,
-                repartidor_llego_punto_b_en, cliente_confirmo_punto_b_en, completado_en
-         FROM pedidos
-         WHERE (estado IN ('pendiente', 'postulado')
-                AND tipo_vehiculo = COALESCE((SELECT tipo_vehiculo FROM usuarios WHERE id = $1), 'moto')
-                AND (metodo_pago IN ('efectivo', 'no_aplica') OR estado_pago = 'pagado'))
-            OR (repartidor_id = $1 AND (
-                  estado IN ('aceptado', 'entregado_repartidor')
-                  OR (estado = 'completado' AND completado_en > CURRENT_TIMESTAMP - INTERVAL '7 days')
+        `SELECT p.id, p.cliente_id, p.cliente_nombre, p.empresa_nombre, p.tipo_servicio, p.tipo_vehiculo, p.descripcion,
+                p.origen_texto, p.origen_lat, p.origen_lon, p.destino_texto, p.destino_lat, p.destino_lon,
+                p.distancia_km, p.tiempo_min, p.tarifa_repartidor AS tarifa, p.metodo_pago, p.estado_pago, p.estado, p.repartidor_id, p.repartidor_nombre,
+                p.repartidor_vehiculo, p.repartidor_placa, p.repartidor_foto, p.repartidor_vehiculo_foto,
+                p.repartidor_calificacion, p.repartidor_lat, p.repartidor_lon, p.creado_en, p.publicado_en,
+                p.iniciado_en, p.repartidor_llego_punto_a_en, p.cliente_confirmo_punto_a_en,
+                p.repartidor_llego_punto_b_en, p.cliente_confirmo_punto_b_en, p.completado_en,
+                CASE WHEN ubicacion.lat IS NULL THEN NULL ELSE
+                  ROUND((6371.0 * 2 * ASIN(SQRT(LEAST(1,
+                    POWER(SIN(RADIANS(p.origen_lat - ubicacion.lat) / 2), 2)
+                    + COS(RADIANS(ubicacion.lat)) * COS(RADIANS(p.origen_lat))
+                    * POWER(SIN(RADIANS(p.origen_lon - ubicacion.lon) / 2), 2)
+                  ))))::numeric, 1)
+                END AS distancia_repartidor_km
+         FROM pedidos p
+         LEFT JOIN repartidor_ubicaciones ubicacion
+           ON ubicacion.repartidor_id = $1
+          AND ubicacion.actualizado_en > CURRENT_TIMESTAMP - INTERVAL '5 minutes'
+         WHERE (p.estado IN ('pendiente', 'postulado')
+                AND p.tipo_vehiculo = COALESCE((SELECT tipo_vehiculo FROM usuarios WHERE id = $1), 'moto')
+                AND (p.metodo_pago IN ('efectivo', 'no_aplica') OR p.estado_pago = 'pagado'))
+            OR (p.repartidor_id = $1 AND (
+                  p.estado IN ('aceptado', 'entregado_repartidor')
+                  OR (p.estado = 'completado' AND p.completado_en > CURRENT_TIMESTAMP - INTERVAL '7 days')
                 ))
-         ORDER BY creado_en DESC`,
+         ORDER BY CASE WHEN p.repartidor_id = $1 THEN 0 ELSE 1 END,
+                  distancia_repartidor_km ASC NULLS LAST,
+                  p.creado_en DESC`,
         [authUser.id]
       );
 
@@ -1810,8 +1872,9 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
     let client: PoolClient | null = null;
     try {
       client = await pool.connect();
-      await client.query('BEGIN');
       await tablasPedidosListas;
+      await asegurarTablasCampanasRepartidor();
+      await client.query('BEGIN');
       await asegurarTablasBilletera();
       const resultado = await client.query(
         `SELECT * FROM pedidos
@@ -1858,6 +1921,9 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
       );
       const pedidoFinalizado = completado.rows[0];
       await completarReservaCampana(client, id);
+      if (pedido.repartidor_id) {
+        await actualizarProgresoCampanasRepartidor(client, Number(pedido.repartidor_id));
+      }
       await crearArchivoChatAdmin(client, pedidoFinalizado);
       await registrarActividad(
         client,

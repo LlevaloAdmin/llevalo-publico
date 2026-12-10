@@ -12,6 +12,7 @@ interface IndicacionNavegacion {
   maniobra: string;
   distanciaMetros: number;
   indicePaso: number;
+  esDestino?: boolean;
 }
 
 interface MapaGoogleProps {
@@ -115,6 +116,46 @@ const buscarIndicacionNavegacion = (
   };
 };
 
+const distanciaRestanteEnRuta = (ruta: Coordenadas[], ubicacion: Coordenadas): number => {
+  if (ruta.length < 2) return ruta[0] ? distanciaEntre(ubicacion, ruta[0]) : 0;
+  const metrosPorLatitud = 111_320;
+  const metrosPorLongitud = metrosPorLatitud * Math.cos(ubicacion.lat * Math.PI / 180);
+  let segmentoCercano = 0;
+  let proyeccionCercana = 0;
+  let distanciaMasCercana = Number.POSITIVE_INFINITY;
+  for (let indice = 0; indice < ruta.length - 1; indice += 1) {
+    const inicio = ruta[indice];
+    const fin = ruta[indice + 1];
+    const ax = (inicio.lng - ubicacion.lng) * metrosPorLongitud;
+    const ay = (inicio.lat - ubicacion.lat) * metrosPorLatitud;
+    const bx = (fin.lng - ubicacion.lng) * metrosPorLongitud;
+    const by = (fin.lat - ubicacion.lat) * metrosPorLatitud;
+    const segmentoX = bx - ax;
+    const segmentoY = by - ay;
+    const longitudCuadrada = segmentoX * segmentoX + segmentoY * segmentoY;
+    const fraccion = longitudCuadrada === 0
+      ? 0
+      : Math.max(0, Math.min(1, -(ax * segmentoX + ay * segmentoY) / longitudCuadrada));
+    const distancia = Math.hypot(ax + fraccion * segmentoX, ay + fraccion * segmentoY);
+    if (distancia < distanciaMasCercana) {
+      distanciaMasCercana = distancia;
+      segmentoCercano = indice;
+      proyeccionCercana = fraccion;
+    }
+  }
+  const inicio = ruta[segmentoCercano];
+  const fin = ruta[segmentoCercano + 1];
+  const proyeccion = {
+    lat: inicio.lat + (fin.lat - inicio.lat) * proyeccionCercana,
+    lng: inicio.lng + (fin.lng - inicio.lng) * proyeccionCercana
+  };
+  let distancia = distanciaMasCercana + distanciaEntre(proyeccion, fin);
+  for (let indice = segmentoCercano + 2; indice < ruta.length; indice += 1) {
+    distancia += distanciaEntre(ruta[indice - 1], ruta[indice]);
+  }
+  return distancia;
+};
+
 const crearIcono = (color: string, radio: number): google.maps.Symbol => ({
   path: google.maps.SymbolPath.CIRCLE,
   scale: radio,
@@ -155,6 +196,7 @@ export default function MapaGoogle({
   const routeCoordinatesRef = useRef<Coordenadas[]>([]);
   const routeStepsRef = useRef<google.maps.routes.RouteLegStep[]>([]);
   const navigationStepIndexRef = useRef(0);
+  const ultimaVozRef = useRef('');
   const routeRequestRef = useRef<((
     routeKey: string,
     origen: Coordenadas,
@@ -168,6 +210,7 @@ export default function MapaGoogle({
   const opcionesInicialesRef = useRef({ mini, interactivo });
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState('');
+  const [errorNavegacion, setErrorNavegacion] = useState('');
   const [indicacionNavegacion, setIndicacionNavegacion] = useState<IndicacionNavegacion | null>(null);
 
   useEffect(() => {
@@ -309,6 +352,7 @@ export default function MapaGoogle({
       // The route overlay must clear when its external route inputs disappear.
       // oxlint-disable-next-line react/set-state-in-effect
       setIndicacionNavegacion(null);
+      setErrorNavegacion('');
       rutaActual?.setPath([]);
       return;
     }
@@ -323,6 +367,7 @@ export default function MapaGoogle({
       destino: Coordenadas
     ): Promise<void> => {
       lastDirectionsAtRef.current = Date.now();
+      setErrorNavegacion('');
       try {
         const response = await libraries.routes.Route.computeRoutes({
           origin: origen,
@@ -351,6 +396,7 @@ export default function MapaGoogle({
           routeStepsRef.current = [];
           navigationStepIndexRef.current = 0;
           setIndicacionNavegacion(null);
+          setErrorNavegacion('Google no encontró una ruta transitable entre esos puntos. Ajusta las ubicaciones.');
           rutaActual?.setPath([]);
           onErrorRutaRef.current?.('Google no encontró una ruta transitable entre esos puntos. Ajusta las ubicaciones.');
           return;
@@ -360,9 +406,20 @@ export default function MapaGoogle({
         routeCoordinatesRef.current = path;
         routeStepsRef.current = route.legs?.flatMap(leg => leg.steps) ?? [];
         navigationStepIndexRef.current = 0;
-        setIndicacionNavegacion(navegacionActiva && coordsUsuarioRef.current
-          ? buscarIndicacionNavegacion(routeStepsRef.current, coordsUsuarioRef.current, 0)
-          : null);
+        const ubicacionActual = coordsUsuarioRef.current ?? origen;
+        const indicacion = navegacionActiva
+          ? buscarIndicacionNavegacion(routeStepsRef.current, ubicacionActual, 0)
+          : null;
+        setIndicacionNavegacion(indicacion ?? (navegacionActiva ? {
+          instrucciones: 'Continúa por la ruta hacia tu destino',
+          maniobra: 'STRAIGHT',
+          distanciaMetros: route.distanceMeters,
+          indicePaso: 0,
+          esDestino: true
+        } : null));
+        if (navegacionActiva && routeStepsRef.current.length === 0) {
+          setErrorNavegacion('Google no devolvió giros detallados; se muestra la distancia al destino.');
+        }
         rutaActual?.setPath(path);
         if (onRutaCalculadaRef.current && !mini) {
           onRutaCalculadaRef.current(
@@ -376,7 +433,10 @@ export default function MapaGoogle({
       } catch (error) {
         if (routeRequestKeyRef.current !== key) return;
         console.error('Error calculando la ruta con Google Routes:', error);
-        onErrorRutaRef.current?.(mensajeErrorGoogleMaps(error, 'Routes API'));
+        const mensaje = mensajeErrorGoogleMaps(error, 'Routes API');
+        setIndicacionNavegacion(null);
+        setErrorNavegacion(mensaje);
+        onErrorRutaRef.current?.(mensaje);
       }
     };
 
@@ -387,6 +447,8 @@ export default function MapaGoogle({
       routeStepsRef.current = [];
       navigationStepIndexRef.current = 0;
       setIndicacionNavegacion(null);
+      setErrorNavegacion('');
+      ultimaVozRef.current = '';
       rutaActual?.setPath([]);
       const routeStart = navegacionActiva && coordsUsuario ? coordsUsuario : coordsOrigen;
       void calculateRoute(routeKey, routeStart, coordsDestino);
@@ -411,7 +473,7 @@ export default function MapaGoogle({
   }, [coordsUsuario, mapReady, seguirUsuario]);
 
   useEffect(() => {
-    if (!navegacionActiva || !coordsUsuario || routeStepsRef.current.length === 0) {
+    if (!navegacionActiva || !coordsUsuario) {
       setIndicacionNavegacion(null);
       return;
     }
@@ -420,9 +482,49 @@ export default function MapaGoogle({
       coordsUsuario,
       navigationStepIndexRef.current
     );
-    if (indicacion) navigationStepIndexRef.current = indicacion.indicePaso;
-    setIndicacionNavegacion(indicacion);
+    if (indicacion) {
+      navigationStepIndexRef.current = indicacion.indicePaso;
+      setIndicacionNavegacion(indicacion);
+    } else if (routeCoordinatesRef.current.length > 1) {
+      setIndicacionNavegacion({
+        instrucciones: 'Continúa por la ruta hacia tu destino',
+        maniobra: 'STRAIGHT',
+        distanciaMetros: distanciaRestanteEnRuta(routeCoordinatesRef.current, coordsUsuario),
+        indicePaso: navigationStepIndexRef.current,
+        esDestino: true
+      });
+    } else {
+      setIndicacionNavegacion(null);
+    }
   }, [coordsUsuario, navegacionActiva]);
+
+  useEffect(() => {
+    if (!navegacionActiva || !indicacionNavegacion) {
+      ultimaVozRef.current = '';
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      return;
+    }
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+
+    const distancia = indicacionNavegacion.distanciaMetros;
+    const umbral = distancia <= 30 ? 'ahora' : distancia <= 180 ? 'cerca' : distancia <= 600 ? 'aviso' : '';
+    if (!umbral) return;
+    const clave = `${indicacionNavegacion.indicePaso}:${umbral}:${indicacionNavegacion.esDestino ? 'destino' : 'giro'}`;
+    if (ultimaVozRef.current === clave) return;
+    ultimaVozRef.current = clave;
+    const texto = indicacionNavegacion.esDestino
+      ? `Continúa hacia el destino. Te faltan ${Math.max(0, Math.round(distancia))} metros.`
+      : umbral === 'ahora'
+        ? `Ahora, ${indicacionNavegacion.instrucciones}.`
+        : `${umbral === 'cerca' ? 'En menos de 200 metros' : 'En aproximadamente 500 metros'}, ${indicacionNavegacion.instrucciones}.`;
+    const voz = new SpeechSynthesisUtterance(texto);
+    voz.lang = 'es-VE';
+    voz.rate = 1;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(voz);
+  }, [indicacionNavegacion, navegacionActiva]);
 
   useEffect(() => {
     const ubicacion = coordsUsuarioRef.current;
@@ -497,13 +599,16 @@ export default function MapaGoogle({
                 <IconoManiobra size={22} />
               </span>
               <div className="min-w-0">
-                <p className="text-[10px] font-black uppercase tracking-wide text-[#FF5722]">Próxima indicación · {distanciaHastaGiro}</p>
+                <p className="text-[10px] font-black uppercase tracking-wide text-[#FF5722]">{indicacionNavegacion.esDestino ? 'Distancia al destino' : 'Próxima indicación'} · {distanciaHastaGiro}</p>
                 <p className="mt-0.5 text-sm font-bold leading-snug">{indicacionNavegacion.instrucciones}</p>
               </div>
             </div>
           ) : (
-            <p className="text-xs font-semibold text-slate-500 dark:text-slate-300">Cargando indicaciones giro a giro…</p>
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-300">
+              {errorNavegacion || (coordsUsuario ? 'Cargando indicaciones giro a giro…' : 'Activa la ubicación para recibir indicaciones giro a giro.')}
+            </p>
           )}
+          {errorNavegacion && indicacionNavegacion && <p className="mt-2 text-[10px] font-medium text-amber-600 dark:text-amber-300">{errorNavegacion}</p>}
         </div>
       )}
       {mapError && (

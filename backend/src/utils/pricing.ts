@@ -1,16 +1,21 @@
 export interface ConfiguracionTarifas {
   enviosPorKm: number;
+  enviosMediosPorKm: number;
   enviosLargosPorKm: number;
   viajesDesde1KmPorKm: number;
+  viajesMediosPorKm: number;
   viajesLargosPorKm: number;
+  viajesMediosDesdeKm: number;
   viajesLargosDesdeKm: number;
   tarifaMinima: number;
   carroTarifaMinima: number;
   enviosMotoTarifaMinima: number;
   enviosCarroTarifaMinima: number;
   carroEnviosPorKm: number;
+  carroEnviosMediosPorKm: number;
   carroEnviosLargosPorKm: number;
   carroViajesDesde1KmPorKm: number;
+  carroViajesMediosPorKm: number;
   carroViajesLargosPorKm: number;
   carroPorKm?: number;
   comisionPorcentaje: number;
@@ -23,7 +28,8 @@ export type TipoVehiculo = 'moto' | 'carro';
 export type TipoServicioTarifa = 'envios' | 'viajes';
 export type RecargosNocturnos = Record<TipoServicioTarifa, Record<TipoVehiculo, number>>;
 
-export const VIAJES_LARGOS_DESDE_KM = 25;
+export const VIAJES_MEDIOS_DESDE_KM = 15;
+export const VIAJES_LARGOS_DESDE_KM = 35;
 
 export const RECARGO_NOCTURNO_POR_DEFECTO: RecargosNocturnos = {
   envios: { moto: 30, carro: 30 },
@@ -32,17 +38,22 @@ export const RECARGO_NOCTURNO_POR_DEFECTO: RecargosNocturnos = {
 
 export const TARIFAS_POR_DEFECTO: ConfiguracionTarifas = {
   enviosPorKm: 0.5,
+  enviosMediosPorKm: 0.5,
   enviosLargosPorKm: 0.5,
   viajesDesde1KmPorKm: 0.28,
+  viajesMediosPorKm: 0.28,
   viajesLargosPorKm: 0.38,
+  viajesMediosDesdeKm: VIAJES_MEDIOS_DESDE_KM,
   viajesLargosDesdeKm: VIAJES_LARGOS_DESDE_KM,
   tarifaMinima: 1.5,
   carroTarifaMinima: 1.5,
   enviosMotoTarifaMinima: 1.7,
   enviosCarroTarifaMinima: 2,
   carroEnviosPorKm: 0.75,
+  carroEnviosMediosPorKm: 0.75,
   carroEnviosLargosPorKm: 0.75,
   carroViajesDesde1KmPorKm: 0.75,
+  carroViajesMediosPorKm: 0.75,
   carroViajesLargosPorKm: 0.75,
   carroPorKm: 0.75,
   comisionPorcentaje: 0,
@@ -70,16 +81,20 @@ export const esConfiguracionTarifasValida = (value: unknown): value is Configura
   const tarifas = value as Record<string, unknown>;
   const montos = [
     tarifas.enviosPorKm,
+    tarifas.enviosMediosPorKm,
     tarifas.enviosLargosPorKm,
     tarifas.viajesDesde1KmPorKm,
+    tarifas.viajesMediosPorKm,
     tarifas.viajesLargosPorKm,
     tarifas.tarifaMinima,
     tarifas.carroTarifaMinima,
     tarifas.enviosMotoTarifaMinima,
     tarifas.enviosCarroTarifaMinima,
     tarifas.carroEnviosPorKm,
+    tarifas.carroEnviosMediosPorKm,
     tarifas.carroEnviosLargosPorKm,
     tarifas.carroViajesDesde1KmPorKm,
+    tarifas.carroViajesMediosPorKm,
     tarifas.carroViajesLargosPorKm
   ];
   return montos.every(monto => typeof monto === 'number' && Number.isFinite(monto) && monto > 0 && monto <= 1000)
@@ -116,18 +131,30 @@ export const tarifaPorKilometro = (
   tarifas: ConfiguracionTarifas = TARIFAS_POR_DEFECTO,
   tipoVehiculo: TipoVehiculo = 'moto'
 ): number => {
+  const seleccionarTramo = (corto: number, medio: number, largo: number): number =>
+    distanciaKm >= tarifas.viajesLargosDesdeKm
+      ? largo
+      : distanciaKm >= tarifas.viajesMediosDesdeKm
+        ? medio
+        : corto;
   if (tipoServicio !== 'viajes') {
-    const esEnvioLargo = distanciaKm >= tarifas.viajesLargosDesdeKm;
     if (tipoVehiculo === 'carro') {
-      return esEnvioLargo ? tarifas.carroEnviosLargosPorKm : tarifas.carroEnviosPorKm;
+      return seleccionarTramo(
+        tarifas.carroEnviosPorKm,
+        tarifas.carroEnviosMediosPorKm,
+        tarifas.carroEnviosLargosPorKm
+      );
     }
-    return esEnvioLargo ? tarifas.enviosLargosPorKm : tarifas.enviosPorKm;
+    return seleccionarTramo(tarifas.enviosPorKm, tarifas.enviosMediosPorKm, tarifas.enviosLargosPorKm);
   }
-  const esViajeLargo = distanciaKm >= tarifas.viajesLargosDesdeKm;
   if (tipoVehiculo === 'carro') {
-    return esViajeLargo ? tarifas.carroViajesLargosPorKm : tarifas.carroViajesDesde1KmPorKm;
+    return seleccionarTramo(
+      tarifas.carroViajesDesde1KmPorKm,
+      tarifas.carroViajesMediosPorKm,
+      tarifas.carroViajesLargosPorKm
+    );
   }
-  return esViajeLargo ? tarifas.viajesLargosPorKm : tarifas.viajesDesde1KmPorKm;
+  return seleccionarTramo(tarifas.viajesDesde1KmPorKm, tarifas.viajesMediosPorKm, tarifas.viajesLargosPorKm);
 };
 
 export const calcularTarifa = (

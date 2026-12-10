@@ -121,3 +121,11 @@ export const puntoEnSanDiego = (lat: number, lon: number): boolean => {
   }
   return dentro;
 };
+
+export const puntoEnVenezuela = (lat: number, lon: number): boolean =>
+  Number.isFinite(lat)
+  && Number.isFinite(lon)
+  && lat >= 0.5
+  && lat <= 12.8
+  && lon >= -73.5
+  && lon <= -59.7;

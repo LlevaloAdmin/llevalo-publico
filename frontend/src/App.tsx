@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, Bike, MapPin, ArrowLeft, ArrowRight, Camera, ImagePlus, Mic, MicOff, User, Eye, EyeOff, Clock, Send, Power, Star, Sun, Moon, Monitor, DollarSign, XCircle, Navigation, CheckCircle2, Circle, Package, ShoppingBag, CarFront, LogOut, Users, UserRound, ChevronDown, Bell, BellOff, Building2, Award, Crown, Gem, Medal, Sparkles, Trophy } from 'lucide-react';
+import { Activity, Bike, MapPin, ArrowLeft, ArrowRight, Camera, ImagePlus, Mic, MicOff, User, Eye, EyeOff, Clock, Send, Power, Star, Sun, Moon, Monitor, DollarSign, XCircle, Navigation, Volume2, VolumeX, CheckCircle2, Circle, Package, ShoppingBag, CarFront, LogOut, Users, UserRound, ChevronDown, Bell, BellOff, Building2, Award, Crown, Gem, Medal, Sparkles, Trophy, Wallet } from 'lucide-react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
@@ -56,6 +56,7 @@ interface PedidoReal {
   destino_lat: number;
   destino_lon: number;
   distancia_km: number;
+  distancia_repartidor_km?: number | null;
   tiempo_min: number;
   tarifa: string;
   metodo_pago?: 'pago_movil' | 'binance' | 'campana' | 'efectivo' | 'saldo_corporativo' | 'no_aplica';
@@ -170,6 +171,7 @@ interface PerfilPublico {
   rol: 'cliente' | 'repartidor';
   foto: string;
   vehiculo: string;
+  vehiculo_foto: string;
   tipo_vehiculo: 'moto' | 'carro';
   pasajeros_max: number | null;
   peso_maximo_kg: number | null;
@@ -509,6 +511,17 @@ interface CampanaDisponible {
   requiereSanDiego: boolean;
 }
 
+interface CampanaRecompensaRepartidor {
+  id: number;
+  titulo: string;
+  descripcion: string;
+  metrica: 'completed_trips' | 'diamond_days';
+  objetivo: number;
+  progreso: number;
+  recompensaUsd: number;
+  recompensada: boolean;
+}
+
 interface HistorialPagoAdmin {
   id: number;
   pedido_id: number;
@@ -554,17 +567,22 @@ type ModoBusquedaAdmin = 'codigo' | 'fecha' | 'texto';
 
 interface ConfiguracionTarifas {
   enviosPorKm: number;
+  enviosMediosPorKm: number;
   enviosLargosPorKm?: number;
   viajesDesde1KmPorKm: number;
+  viajesMediosPorKm: number;
   viajesLargosPorKm: number;
+  viajesMediosDesdeKm: number;
   viajesLargosDesdeKm: number;
   tarifaMinima: number;
   carroTarifaMinima?: number;
   enviosMotoTarifaMinima?: number;
   enviosCarroTarifaMinima?: number;
   carroEnviosPorKm: number;
+  carroEnviosMediosPorKm: number;
   carroEnviosLargosPorKm?: number;
   carroViajesDesde1KmPorKm: number;
+  carroViajesMediosPorKm: number;
   carroViajesLargosPorKm: number;
   carroPorKm?: number;
   comisionPorcentaje?: number;
@@ -672,12 +690,12 @@ const aparienciaRango = (rango: string) => {
 };
 
 const rangosReputacion = [
-  { nombre: 'Nuevo', criterio: 'Aún no tienes calificaciones.' },
-  { nombre: 'Bronce', criterio: 'Promedio menor de 3.00 estrellas.' },
-  { nombre: 'Plata', criterio: 'Promedio de 3.00 a 3.99 estrellas.' },
-  { nombre: 'Oro', criterio: 'Promedio de 4.00 a 4.49 estrellas.' },
+  { nombre: 'Diamante', criterio: 'Promedio de 4.80 a 5.00 estrellas.' },
   { nombre: 'Platino', criterio: 'Promedio de 4.50 a 4.79 estrellas.' },
-  { nombre: 'Diamante', criterio: 'Promedio de 4.80 a 5.00 estrellas.' }
+  { nombre: 'Oro', criterio: 'Promedio de 4.00 a 4.49 estrellas.' },
+  { nombre: 'Plata', criterio: 'Promedio de 3.00 a 3.99 estrellas.' },
+  { nombre: 'Bronce', criterio: 'Promedio menor de 3.00 estrellas.' },
+  { nombre: 'Nuevo', criterio: 'Aún no tienes calificaciones.' }
 ] as const;
 
 const crearParametrosBusquedaAdmin = (
@@ -849,7 +867,8 @@ export default function App() {
   );
   const [fotoLocal, setFotoLocal] = useState(() => usuario?.foto || '');
   const inputFotoPerfilRef = useRef<HTMLInputElement>(null);
-  const fotoVehiculoLocal = usuario?.vehiculo_foto || '';
+  const [fotoVehiculoLocal, setFotoVehiculoLocal] = useState(() => usuario?.vehiculo_foto || '');
+  const inputFotoVehiculoRef = useRef<HTMLInputElement>(null);
   const [tipoVehiculo, setTipoVehiculo] = useState(() => usuario?.vehiculo || 'Moto Suzuki GN 125');
   const [modeloVehiculoRegistro, setModeloVehiculoRegistro] = useState('');
   const [tipoVehiculoRegistro, setTipoVehiculoRegistro] = useState<'moto' | 'carro'>('moto');
@@ -906,6 +925,7 @@ export default function App() {
         };
         setUsuario(actualizado);
         localStorage.setItem('llevalo_usuario', JSON.stringify(actualizado));
+        setFotoVehiculoLocal(actualizado.vehiculo_foto || '');
         setTipoVehiculo(data.vehiculo || '');
         setPlacaVehiculo(data.placa || '');
         setPasajerosMaxCarro(data.pasajeros_max_carro == null ? '' : String(data.pasajeros_max_carro));
@@ -921,6 +941,36 @@ export default function App() {
     return () => { vigente = false; };
   }, [usuario?.id, usuario?.rol, activeTab]);
 
+  useEffect(() => {
+    if (usuario?.rol !== 'repartidor') {
+      setCampanasRecompensaRepartidor([]);
+      setErrorCampanasRepartidor('');
+      return;
+    }
+    let vigente = true;
+    const cargarCampanasRepartidor = async () => {
+      try {
+        const response = await authenticatedFetch(`${API_URL}/api/campanas/repartidor/activas`);
+        if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudieron cargar tus recompensas.'));
+        const data = await response.json() as { campanas?: CampanaRecompensaRepartidor[] };
+        if (!Array.isArray(data.campanas)) throw new Error('La respuesta de campañas de repartidor no es válida.');
+        if (!vigente) return;
+        setCampanasRecompensaRepartidor(data.campanas);
+        setErrorCampanasRepartidor('');
+      } catch (error) {
+        if (!vigente) return;
+        console.error('No se pudieron actualizar las campañas de repartidor:', error);
+        setErrorCampanasRepartidor(error instanceof Error ? error.message : 'No se pudieron cargar tus recompensas.');
+      }
+    };
+    void cargarCampanasRepartidor();
+    const timer = window.setInterval(() => void cargarCampanasRepartidor(), 60_000);
+    return () => {
+      vigente = false;
+      window.clearInterval(timer);
+    };
+  }, [usuario?.id, usuario?.rol]);
+
   // Validadores de contraseña en tiempo real
   const tieneMinLength = password.length >= 8;
   const tieneMayuscula = /[A-Z]/.test(password);
@@ -933,12 +983,18 @@ export default function App() {
   
   const [coordsUsuarioGPS, setCoordsUsuarioGPS] = useState<{ lat: number; lng: number } | null>(null);
   const coordsUsuarioGPSRef = useRef(coordsUsuarioGPS);
+  const ubicacionCompartidaActivaRef = useRef(false);
+  const ultimoEnvioUbicacionDisponibleRef = useRef(0);
   useEffect(() => {
     coordsUsuarioGPSRef.current = coordsUsuarioGPS;
   }, [coordsUsuarioGPS]);
   const [ubicacionCargando, setUbicacionCargando] = useState(true);
   const [errorUbicacion, setErrorUbicacion] = useState('');
   const [billeteraRepartidor, setBilleteraRepartidor] = useState<BilleteraRepartidor | null>(null);
+  const billeteraRequestControllerRef = useRef<AbortController | null>(null);
+  const [pedidoConIndicacionesActivas, setPedidoConIndicacionesActivas] = useState<string | null>(null);
+  const [campanasRecompensaRepartidor, setCampanasRecompensaRepartidor] = useState<CampanaRecompensaRepartidor[]>([]);
+  const [errorCampanasRepartidor, setErrorCampanasRepartidor] = useState('');
   const disponiblePushRepartidor = repartidorOnline && Boolean(coordsUsuarioGPS) && !billeteraRepartidor?.bloqueado;
   const disponiblePushRepartidorRef = useRef(disponiblePushRepartidor);
   useEffect(() => {
@@ -1005,17 +1061,22 @@ export default function App() {
   const [cargandoBusquedaAdmin, setCargandoBusquedaAdmin] = useState(false);
   const [configuracionTarifasAdmin, setConfiguracionTarifasAdmin] = useState<ConfiguracionTarifas>({
     enviosPorKm: 0.5,
+    enviosMediosPorKm: 0.5,
     enviosLargosPorKm: 0.5,
     viajesDesde1KmPorKm: 0.28,
+    viajesMediosPorKm: 0.28,
     viajesLargosPorKm: 0.38,
-    viajesLargosDesdeKm: 25,
+    viajesMediosDesdeKm: 15,
+    viajesLargosDesdeKm: 35,
     tarifaMinima: 1.5,
     carroTarifaMinima: 1.5,
     enviosMotoTarifaMinima: 1.7,
     enviosCarroTarifaMinima: 2,
     carroEnviosPorKm: 0.75,
+    carroEnviosMediosPorKm: 0.75,
     carroEnviosLargosPorKm: 0.75,
     carroViajesDesde1KmPorKm: 0.75,
+    carroViajesMediosPorKm: 0.75,
     carroViajesLargosPorKm: 0.75,
     carroPorKm: 0.75,
     comisionPorcentaje: 0,
@@ -1028,22 +1089,33 @@ export default function App() {
   });
 
   const [horaActual, setHoraActual] = useState(horaInicial);
-  const tramoLargoDesdeKm = configuracionTarifas?.viajesLargosDesdeKm ?? 25;
+  const tramoMedioDesdeKm = configuracionTarifas?.viajesMediosDesdeKm ?? 15;
+  const tramoLargoDesdeKm = configuracionTarifas?.viajesLargosDesdeKm ?? 35;
+  const tarifaPorTramo = (corto: number, medio: number, largo: number) =>
+    distanciaKm >= tramoLargoDesdeKm ? largo : distanciaKm >= tramoMedioDesdeKm ? medio : corto;
   const costoPorKm = tipoVehiculoSolicitud === 'carro'
     ? serviceType === 'viajes'
-      ? (distanciaKm >= tramoLargoDesdeKm
-        ? configuracionTarifas?.carroViajesLargosPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75
-        : configuracionTarifas?.carroViajesDesde1KmPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75)
-      : distanciaKm >= tramoLargoDesdeKm
-        ? configuracionTarifas?.carroEnviosLargosPorKm ?? configuracionTarifas?.carroEnviosPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75
-        : configuracionTarifas?.carroEnviosPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75
+      ? tarifaPorTramo(
+        configuracionTarifas?.carroViajesDesde1KmPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75,
+        configuracionTarifas?.carroViajesMediosPorKm ?? 0.75,
+        configuracionTarifas?.carroViajesLargosPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75
+      )
+      : tarifaPorTramo(
+        configuracionTarifas?.carroEnviosPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75,
+        configuracionTarifas?.carroEnviosMediosPorKm ?? 0.75,
+        configuracionTarifas?.carroEnviosLargosPorKm ?? configuracionTarifas?.carroPorKm ?? 0.75
+      )
     : serviceType === 'viajes'
-    ? (distanciaKm >= tramoLargoDesdeKm
-      ? configuracionTarifas?.viajesLargosPorKm ?? 0.38
-      : configuracionTarifas?.viajesDesde1KmPorKm ?? 0.28)
-    : distanciaKm >= tramoLargoDesdeKm
-      ? configuracionTarifas?.enviosLargosPorKm ?? configuracionTarifas?.enviosPorKm ?? 0.5
-      : configuracionTarifas?.enviosPorKm ?? 0.5;
+      ? tarifaPorTramo(
+        configuracionTarifas?.viajesDesde1KmPorKm ?? 0.28,
+        configuracionTarifas?.viajesMediosPorKm ?? 0.28,
+        configuracionTarifas?.viajesLargosPorKm ?? 0.38
+      )
+      : tarifaPorTramo(
+        configuracionTarifas?.enviosPorKm ?? 0.5,
+        configuracionTarifas?.enviosMediosPorKm ?? 0.5,
+        configuracionTarifas?.enviosLargosPorKm ?? 0.5
+      );
   const tarifaMinima = serviceType === 'viajes'
     ? tipoVehiculoSolicitud === 'carro'
       ? configuracionTarifas?.carroTarifaMinima ?? configuracionTarifas?.tarifaMinima ?? 1.5
@@ -1141,6 +1213,7 @@ export default function App() {
   const [recargasBilleteraAdmin, setRecargasBilleteraAdmin] = useState<RecargaBilleteraAdmin[]>([]);
   const [usuariosAdmin, setUsuariosAdmin] = useState<UsuarioAdmin[]>([]);
   const [grupoUsuariosAdmin, setGrupoUsuariosAdmin] = useState<GrupoUsuariosAdmin>('repartidores');
+  const [busquedaUsuariosAdmin, setBusquedaUsuariosAdmin] = useState('');
   const [usuariosAdminAbiertos, setUsuariosAdminAbiertos] = useState<number[]>([]);
   const [resenasUsuariosAdmin, setResenasUsuariosAdmin] = useState<Record<number, PaginaResenasAdmin>>({});
   const [cargandoResenasUsuarioAdmin, setCargandoResenasUsuarioAdmin] = useState<number | null>(null);
@@ -2025,32 +2098,48 @@ export default function App() {
 
   const cargarBilleteraRepartidor = useCallback(async () => {
     if (usuario?.rol !== 'repartidor') return;
+    billeteraRequestControllerRef.current?.abort();
+    const controller = new AbortController();
+    billeteraRequestControllerRef.current = controller;
     setCargandoBilletera(true);
     try {
-      const response = await authenticatedFetch(`${API_URL}/api/billetera`);
+      const response = await authenticatedFetch(`${API_URL}/api/billetera`, { signal: controller.signal });
       if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo cargar la billetera'));
       const data: BilleteraRepartidor = await response.json();
+      if (controller.signal.aborted) return;
       setBilleteraRepartidor(data);
       setMontoRecargaUsd(actual => Number(actual) < data.minimoRecargaUsd
         ? data.minimoRecargaUsd.toFixed(2)
         : actual);
       setErrorBilletera('');
     } catch (error) {
+      if (controller.signal.aborted) return;
       setErrorBilletera(error instanceof Error ? error.message : 'No se pudo cargar la billetera.');
     } finally {
-      setCargandoBilletera(false);
+      if (billeteraRequestControllerRef.current === controller) {
+        billeteraRequestControllerRef.current = null;
+        setCargandoBilletera(false);
+      }
     }
   }, [usuario?.rol]);
 
   useEffect(() => {
     if (usuario?.rol !== 'repartidor') {
+      billeteraRequestControllerRef.current?.abort();
+      billeteraRequestControllerRef.current = null;
       setBilleteraRepartidor(null);
       return;
     }
     void cargarBilleteraRepartidor();
-    const interval = window.setInterval(() => void cargarBilleteraRepartidor(), 20_000);
-    return () => clearInterval(interval);
-  }, [cargarBilleteraRepartidor, usuario?.rol]);
+    const interval = window.setInterval(
+      () => void cargarBilleteraRepartidor(),
+      activeTab === 'repartidor' ? 5_000 : 20_000
+    );
+    return () => {
+      clearInterval(interval);
+      billeteraRequestControllerRef.current?.abort();
+    };
+  }, [activeTab, cargarBilleteraRepartidor, usuario?.rol]);
 
   useEffect(() => {
     if (!usuarioId) return;
@@ -2306,6 +2395,7 @@ export default function App() {
       localStorage.setItem('llevalo_token', data.token);
       localStorage.setItem('llevalo_usuario', JSON.stringify(data.usuario));
       setUsuario(data.usuario);
+      setFotoVehiculoLocal(data.usuario.vehiculo_foto || '');
       setPasajerosMaxCarro(data.usuario.pasajeros_max_carro == null ? '' : String(data.usuario.pasajeros_max_carro));
       setPesoMaximoMotoKg(data.usuario.peso_maximo_moto_kg == null ? '' : String(data.usuario.peso_maximo_moto_kg));
       setPesoMaximoCarroKg(data.usuario.peso_maximo_carro_kg == null ? '' : String(data.usuario.peso_maximo_carro_kg));
@@ -3322,6 +3412,7 @@ export default function App() {
     setCedulaNumero(data.usuario.cedula?.replace(/^[VvEe]-/, '') || '');
     setTipoCedula(data.usuario.cedula?.toUpperCase().startsWith('E-') ? 'E' : 'V');
     setFotoLocal(data.usuario.foto || '');
+    setFotoVehiculoLocal(data.usuario.vehiculo_foto || '');
     setTipoVehiculo(data.usuario.vehiculo || 'Moto Suzuki GN 125');
     setPlacaVehiculo(data.usuario.placa || '');
     setPasajerosMaxCarro(data.usuario.pasajeros_max_carro == null ? '' : String(data.usuario.pasajeros_max_carro));
@@ -3574,6 +3665,11 @@ export default function App() {
     event.target.value = '';
   };
 
+  const manejarCambioFotoVehiculo = (event: React.ChangeEvent<HTMLInputElement>) => {
+    convertirImagenSegura(event, setFotoVehiculoLocal);
+    event.target.value = '';
+  };
+
   const guardarPerfil = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!usuario) return;
@@ -3599,6 +3695,7 @@ export default function App() {
       const data = await response.json();
       const actualizado: UsuarioSesion = data.usuario;
       setUsuario(actualizado);
+      setFotoVehiculoLocal(actualizado.vehiculo_foto || '');
       setPasajerosMaxCarro(actualizado.pasajeros_max_carro == null ? '' : String(actualizado.pasajeros_max_carro));
       setPesoMaximoMotoKg(actualizado.peso_maximo_moto_kg == null ? '' : String(actualizado.peso_maximo_moto_kg));
       setPesoMaximoCarroKg(actualizado.peso_maximo_carro_kg == null ? '' : String(actualizado.peso_maximo_carro_kg));
@@ -3709,6 +3806,12 @@ export default function App() {
     ? pedidosReales.find(p => p.repartidor_id === usuario.id && (p.estado === 'aceptado' || p.estado === 'entregado_repartidor'))
     : null;
   const pedidoAsignadoRepartidorId = pedidoAsignadoRepartidor?.id;
+  const clavePedidoIndicaciones = pedidoAsignadoRepartidorId && usuario
+    ? `${usuario.id}:${pedidoAsignadoRepartidorId}`
+    : null;
+  const navegacionRepartidorActiva = Boolean(
+    clavePedidoIndicaciones && pedidoConIndicacionesActivas === clavePedidoIndicaciones
+  );
   const pedidosChatCompletados = pedidosReales
     .filter(pedido => pedido.estado === 'completado'
       && Boolean(pedido.completado_en)
@@ -4348,6 +4451,34 @@ export default function App() {
       if (!response.ok) console.error('No se pudo guardar la ubicación del repartidor.');
     }).catch((error) => console.error('Error enviando ubicación del repartidor:', error));
   }, [coordsUsuarioGPS, usuario?.rol, pedidoAsignadoRepartidorId]);
+
+  useEffect(() => {
+    if (usuario?.rol !== 'repartidor') return;
+    const url = `${API_URL}/api/pedidos/ubicacion-disponible`;
+    if (!disponiblePushRepartidor || activeTab !== 'repartidor') {
+      if (ubicacionCompartidaActivaRef.current) {
+        ubicacionCompartidaActivaRef.current = false;
+        authenticatedFetch(url, { method: 'DELETE' })
+          .then(response => {
+            if (!response.ok) console.error('No se pudo retirar la ubicación compartida del radar.');
+          })
+          .catch(error => console.error('Error retirando la ubicación del radar:', error));
+      }
+      return;
+    }
+    if (!coordsUsuarioGPS) return;
+    const ahora = Date.now();
+    if (ahora - ultimoEnvioUbicacionDisponibleRef.current < 15_000) return;
+    ultimoEnvioUbicacionDisponibleRef.current = ahora;
+    ubicacionCompartidaActivaRef.current = true;
+    authenticatedFetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lat: coordsUsuarioGPS.lat, lon: coordsUsuarioGPS.lng })
+    }).then(response => {
+      if (!response.ok) console.error('No se pudo compartir la ubicación para buscar trabajos cercanos.');
+    }).catch(error => console.error('Error compartiendo la ubicación disponible:', error));
+  }, [activeTab, authenticatedFetch, coordsUsuarioGPS, disponiblePushRepartidor, usuario?.rol]);
 
   return (
     <div className={`app-shell flex flex-col font-sans transition-colors duration-300 ${usuario ? 'app-shell-authenticated' : ''} ${pasoSolicitud ? 'solicitud-open' : ''} ${darkMode ? 'dark bg-slate-950 text-slate-100' : 'bg-[#FDFBF7] text-slate-800'}`}>
@@ -5718,10 +5849,32 @@ export default function App() {
 
             {(!pasoSolicitud || pedidoActivoCliente) && (
             <div className="relative lg:col-span-7 h-[min(60dvh,520px)] min-h-[300px] lg:h-[calc(100dvh-140px)] rounded-3xl overflow-hidden border shadow-sm sticky top-20">
-              <button type="button" onClick={() => obtenerUbicacionActual()} disabled={ubicacionCargando} className={`absolute left-3 top-3 z-20 inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold shadow-md disabled:opacity-60 ${darkMode ? 'border-slate-600 bg-slate-800/95 text-slate-100' : 'border-white/80 bg-white/95 text-slate-800'}`}>
-                <Navigation size={15} className={ubicacionCargando ? 'animate-pulse' : 'text-[#FF5722]'} />
-                {ubicacionCargando ? 'Buscando...' : 'Mi ubicación'}
-              </button>
+              <div className="absolute left-3 top-3 z-20 flex flex-wrap gap-2">
+                <button type="button" onClick={() => obtenerUbicacionActual()} disabled={ubicacionCargando} className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold shadow-md disabled:opacity-60 ${darkMode ? 'border-slate-600 bg-slate-800/95 text-slate-100' : 'border-white/80 bg-white/95 text-slate-800'}`}>
+                  <Navigation size={15} className={ubicacionCargando ? 'animate-pulse' : 'text-[#FF5722]'} />
+                  {ubicacionCargando ? 'Buscando...' : 'Mi ubicación'}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={navegacionRepartidorActiva}
+                  aria-label={navegacionRepartidorActiva ? 'Desactivar indicaciones' : 'Activar indicaciones'}
+                  title={pedidoAsignadoRepartidor ? undefined : 'Las indicaciones estarán disponibles al aceptar un trabajo'}
+                  disabled={!pedidoAsignadoRepartidor}
+                  onClick={() => setPedidoConIndicacionesActivas(
+                    navegacionRepartidorActiva ? null : clavePedidoIndicaciones
+                  )}
+                  className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold shadow-md disabled:cursor-not-allowed disabled:opacity-50 ${
+                    navegacionRepartidorActiva
+                      ? 'border-orange-600 bg-[#FF5722] text-white'
+                      : darkMode
+                        ? 'border-slate-600 bg-slate-800/95 text-slate-100'
+                        : 'border-white/80 bg-white/95 text-slate-800'
+                  }`}
+                >
+                  {navegacionRepartidorActiva ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                  {navegacionRepartidorActiva ? 'Indicaciones activas' : 'Cómo llegar'}
+                </button>
+              </div>
               <React.Suspense fallback={<div className="flex h-full w-full items-center justify-center bg-slate-100 text-xs font-bold text-slate-500">Cargando mapa...</div>}>
                 <MapaGoogle
                   coordsOrigen={coordsOrigen}
@@ -5844,7 +5997,13 @@ export default function App() {
                         {billeteraRepartidor.movimientos.map((movimiento, index) => (
                           <div key={movimiento.id ?? `${movimiento.tipo}-${movimiento.creado_en}-${index}`} className={`flex flex-wrap items-start justify-between gap-2 rounded-xl p-3 text-[11px] ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
                             <div>
-                              <p className="font-bold">{movimiento.tipo === 'recarga' ? 'Recarga aprobada' : 'Comisión de efectivo'}</p>
+                              <p className="font-bold">
+                                {movimiento.tipo === 'recarga'
+                                  ? 'Recarga aprobada'
+                                  : movimiento.tipo === 'recompensa_campana'
+                                    ? 'Recompensa de campaña'
+                                    : 'Comisión de efectivo'}
+                              </p>
                               <p className="mt-0.5 text-slate-500">{movimiento.detalle} · {new Date(movimiento.creado_en).toLocaleString('es-VE')}</p>
                             </div>
                             <div className="text-right">
@@ -5924,6 +6083,46 @@ export default function App() {
                 </div>
               </div>
             </section>
+
+            {errorCampanasRepartidor && (
+              <p role="alert" className={`rounded-xl border p-3 text-xs ${darkMode ? 'border-amber-900 bg-amber-950/30 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+                {errorCampanasRepartidor}
+              </p>
+            )}
+            {campanasRecompensaRepartidor.length > 0 && (
+              <section className={`space-y-3 rounded-3xl border p-4 shadow-sm ${darkMode ? 'border-emerald-900/60 bg-slate-900' : 'border-emerald-100 bg-white'}`}>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-[0.14em] text-emerald-600 dark:text-emerald-400">Metas activas</p>
+                    <h3 className="mt-1 text-sm font-black">Saldo extra por tus servicios</h3>
+                  </div>
+                  <Wallet size={19} className="text-emerald-600 dark:text-emerald-400" />
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {campanasRecompensaRepartidor.map(campaign => (
+                    <article key={campaign.id} className={`rounded-2xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-950/60' : 'border-slate-100 bg-emerald-50/40'}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-black">{campaign.titulo}</h4>
+                          {campaign.descripcion && <p className="mt-1 text-[10px] text-slate-500">{campaign.descripcion}</p>}
+                        </div>
+                        <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-1 text-[10px] font-black text-emerald-700 dark:text-emerald-300">${campaign.recompensaUsd.toFixed(2)}</span>
+                      </div>
+                      <div className="mt-3 flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-500">
+                        <span>{campaign.metrica === 'completed_trips' ? 'Servicios completados' : 'Días seguidos en Diamante'}</span>
+                        <span>{campaign.recompensada ? 'Saldo acreditado' : `${campaign.progreso}/${campaign.objetivo}`}</span>
+                      </div>
+                      <div className={`mt-2 h-1.5 overflow-hidden rounded-full ${darkMode ? 'bg-slate-800' : 'bg-slate-200'}`}>
+                        <div
+                          className="h-full rounded-full bg-emerald-500 transition-[width]"
+                          style={{ width: `${campaign.recompensada ? 100 : Math.min(100, campaign.progreso / campaign.objetivo * 100)}%` }}
+                        />
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
 
             <AdvertisingCarousel anuncios={anunciosPublicos} imageBaseUrl={API_URL} darkMode={darkMode} />
 
@@ -6055,7 +6254,14 @@ export default function App() {
                         return (
                           <div key={p.id} className={`driver-job-card border p-4 rounded-3xl shadow-sm space-y-3 transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800 text-white hover:border-orange-900' : 'bg-white border-orange-100 hover:border-orange-200'}`}>
                             <div className="flex justify-between items-center">
-                              <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-orange-100 text-[#FF5722]">{etiquetaTipoServicio(p.tipo_servicio)} · {etiquetaTipoVehiculo(p.tipo_vehiculo)} · {p.distancia_km} km</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-orange-100 text-[#FF5722]">{etiquetaTipoServicio(p.tipo_servicio)} · {etiquetaTipoVehiculo(p.tipo_vehiculo)} · {p.distancia_km} km</span>
+                                {p.distancia_repartidor_km !== null && p.distancia_repartidor_km !== undefined && (
+                                  <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                    A {p.distancia_repartidor_km.toLocaleString('es-VE')} km de ti
+                                  </span>
+                                )}
+                              </div>
                               <span className="text-sm font-black text-[#FF5722]">{mostrarMontoPedido(p.tarifa)}</span>
                             </div>
 
@@ -6138,7 +6344,7 @@ export default function App() {
                     coordsUsuario={coordsUsuarioGPS}
                     mostrarRuta={Boolean(pedidoAsignadoRepartidor)}
                     mostrarPines={true}
-                    navegacionActiva={Boolean(pedidoAsignadoRepartidor)}
+                    navegacionActiva={Boolean(pedidoAsignadoRepartidor && navegacionRepartidorActiva)}
                     seguirUsuario={activeTab === 'repartidor'}
                     darkMode={darkMode}
                     recentrarUsuario={recentrarMapa}
@@ -6418,61 +6624,63 @@ export default function App() {
                         <input type="text" disabled={solicitudCambioVehiculo?.estado === 'pendiente'} value={placaVehiculo} onChange={e => validarPlacaFormato(e.target.value)} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm uppercase ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`} />
                         {errorPlaca && <p className="mt-1 text-[10px] font-bold text-red-600">{errorPlaca}</p>}
                       </div>
-                      <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-3">
                         <div className={`space-y-3 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
                           <div>
-                            <h4 className="text-xs font-black">Capacidad de pasajeros</h4>
-                            <p className="mt-1 text-[10px] leading-relaxed text-slate-500">La moto admite como máximo 1 pasajero, sin contar al repartidor.</p>
+                            <h4 className="text-xs font-black">Capacidad para {usuario.tipo_vehiculo === 'carro' ? 'carro' : 'moto'}</h4>
+                            <p className="mt-1 text-[10px] leading-relaxed text-slate-500">Solo se muestra la información del vehículo que tienes activo.</p>
                           </div>
+                          {usuario.tipo_vehiculo === 'carro' && (
+                            <label className="block text-[11px] font-bold">
+                              Máximo de pasajeros (sin contar al conductor)
+                              <input
+                                type="number"
+                                min="1"
+                                max="8"
+                                step="1"
+                                inputMode="numeric"
+                                value={pasajerosMaxCarro}
+                                onChange={event => setPasajerosMaxCarro(event.target.value)}
+                                placeholder="Ej. 4"
+                                aria-label="Máximo de pasajeros que admite el carro, sin contar al conductor"
+                                className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
+                              />
+                            </label>
+                          )}
                           <label className="block text-[11px] font-bold">
-                            Máximo en carro (sin conductor)
+                            Peso máximo de carga · kg
                             <input
                               type="number"
-                              min="1"
-                              max="8"
-                              step="1"
-                              inputMode="numeric"
-                              value={pasajerosMaxCarro}
-                              onChange={event => setPasajerosMaxCarro(event.target.value)}
-                              placeholder="Ej. 4"
-                              aria-label="Máximo de pasajeros que admite el carro, sin contar al conductor"
+                              min="0.1"
+                              max={usuario.tipo_vehiculo === 'carro' ? '2000' : '200'}
+                              step="0.1"
+                              inputMode="decimal"
+                              value={usuario.tipo_vehiculo === 'carro' ? pesoMaximoCarroKg : pesoMaximoMotoKg}
+                              onChange={event => usuario.tipo_vehiculo === 'carro'
+                                ? setPesoMaximoCarroKg(event.target.value)
+                                : setPesoMaximoMotoKg(event.target.value)}
+                              placeholder="No especificado"
                               className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
                             />
                           </label>
                         </div>
-                        <div className={`space-y-3 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
-                          <div>
-                            <h4 className="text-xs font-black">Capacidad de envíos</h4>
-                            <p className="mt-1 text-[10px] leading-relaxed text-slate-500">Indica el peso máximo de carga en kilogramos.</p>
+                        <div className={`flex items-center gap-3 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+                          {fotoVehiculoLocal
+                            ? <img src={fotoVehiculoLocal} alt="Vista previa del vehículo" className="h-16 w-24 rounded-lg object-cover" />
+                            : <span className={`flex h-16 w-24 items-center justify-center rounded-lg ${darkMode ? 'bg-slate-800 text-slate-500' : 'bg-slate-100 text-slate-400'}`}><CarFront size={24} /></span>}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold">Foto del vehículo</p>
+                            <p className="mt-1 text-[10px] text-slate-500">La verá el cliente al revisar tu perfil.</p>
                           </div>
-                          <label className="block text-[11px] font-bold">
-                            Moto · kg
-                            <input
-                              type="number"
-                              min="0.1"
-                              max="200"
-                              step="0.1"
-                              inputMode="decimal"
-                              value={pesoMaximoMotoKg}
-                              onChange={event => setPesoMaximoMotoKg(event.target.value)}
-                              placeholder="No especificado"
-                              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
-                            />
-                          </label>
-                          <label className="block text-[11px] font-bold">
-                            Carro · kg
-                            <input
-                              type="number"
-                              min="0.1"
-                              max="2000"
-                              step="0.1"
-                              inputMode="decimal"
-                              value={pesoMaximoCarroKg}
-                              onChange={event => setPesoMaximoCarroKg(event.target.value)}
-                              placeholder="No especificado"
-                              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
-                            />
-                          </label>
+                          <input ref={inputFotoVehiculoRef} type="file" accept="image/*" onChange={manejarCambioFotoVehiculo} className="hidden" />
+                          <button
+                            type="button"
+                            onClick={() => inputFotoVehiculoRef.current?.click()}
+                            disabled={guardandoPerfil || solicitudCambioVehiculo?.estado === 'pendiente'}
+                            className={`shrink-0 rounded-lg border px-3 py-2 text-[10px] font-bold disabled:opacity-50 ${darkMode ? 'border-slate-600 text-slate-200' : 'border-slate-200 text-slate-600'}`}
+                          >
+                            {fotoVehiculoLocal ? 'Cambiar' : 'Agregar'}
+                          </button>
                         </div>
                       </div>
                       {solicitudCambioVehiculo && (
@@ -6680,6 +6888,16 @@ export default function App() {
                 >
                   <div className="space-y-4">
                     <p className="text-[11px] text-slate-500">Las cuentas se ordenan dentro de cada categoría por promedio de calificación y luego por cantidad de reseñas.</p>
+                    <label className="block text-xs font-bold">
+                      Buscar por nombre, correo o empresa
+                      <input
+                        type="search"
+                        value={busquedaUsuariosAdmin}
+                        onChange={event => setBusquedaUsuariosAdmin(event.target.value)}
+                        placeholder="Ej. María o negocio@correo.com"
+                        className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-xs ${darkMode ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white'}`}
+                      />
+                    </label>
                     <div className="flex flex-wrap gap-2" role="tablist" aria-label="Tipo de cuenta">
                       {([
                         ['repartidores', 'Repartidores'],
@@ -6710,12 +6928,17 @@ export default function App() {
                     {(() => {
                       const lista = usuariosAdmin
                         .filter(user =>
-                          grupoUsuariosAdmin === 'admins'
+                          (grupoUsuariosAdmin === 'admins'
                             ? user.es_admin
                             : grupoUsuariosAdmin === 'repartidores'
                               ? user.rol === 'repartidor' && !user.es_admin
-                              : user.rol === 'cliente' && !user.es_admin
+                              : user.rol === 'cliente' && !user.es_admin)
                         )
+                        .filter(user => {
+                          const consulta = busquedaUsuariosAdmin.trim().toLocaleLowerCase('es');
+                          return !consulta || [user.nombre, user.email, user.nombre_empresa || '']
+                            .some(valor => valor.toLocaleLowerCase('es').includes(consulta));
+                        })
                         .sort((a, b) => b.promedio - a.promedio
                           || b.cantidad_resenas - a.cantidad_resenas
                           || a.nombre.localeCompare(b.nombre, 'es'));
@@ -7112,24 +7335,28 @@ export default function App() {
                 {([
                   {
                     title: 'Envíos',
-                    description: `Precio por kilómetro según vehículo y distancia; el tramo largo comienza en ${configuracionTarifasAdmin.viajesLargosDesdeKm} km.`,
+                    description: 'Tarifa por kilómetro independiente para menos de 15 km, de 15 a menos de 35 km y desde 35 km.',
                     fields: [
-                      ['enviosPorKm', `Moto · menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                      ['enviosLargosPorKm', `Moto · desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                      ['enviosPorKm', 'Moto · menos de 15 km (USD/km)'],
+                      ['enviosMediosPorKm', 'Moto · 15 a menos de 35 km (USD/km)'],
+                      ['enviosLargosPorKm', 'Moto · desde 35 km (USD/km)'],
                       ['enviosMotoTarifaMinima', 'Moto · mínimo (USD)'],
-                      ['carroEnviosPorKm', `Carro · menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                      ['carroEnviosLargosPorKm', `Carro · desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                      ['carroEnviosPorKm', 'Carro · menos de 15 km (USD/km)'],
+                      ['carroEnviosMediosPorKm', 'Carro · 15 a menos de 35 km (USD/km)'],
+                      ['carroEnviosLargosPorKm', 'Carro · desde 35 km (USD/km)'],
                       ['enviosCarroTarifaMinima', 'Carro · mínimo (USD)']
                     ]
                   },
                   {
                     title: 'Viajes',
-                    description: `Precio por kilómetro según vehículo y distancia; el tramo largo comienza en ${configuracionTarifasAdmin.viajesLargosDesdeKm} km.`,
+                    description: 'Tarifa por kilómetro independiente para menos de 15 km, de 15 a menos de 35 km y desde 35 km.',
                     fields: [
-                      ['viajesDesde1KmPorKm', `Moto · menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                      ['viajesLargosPorKm', `Moto · desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                      ['carroViajesDesde1KmPorKm', `Carro · menos de ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
-                      ['carroViajesLargosPorKm', `Carro · desde ${configuracionTarifasAdmin.viajesLargosDesdeKm} km (USD/km)`],
+                      ['viajesDesde1KmPorKm', 'Moto · menos de 15 km (USD/km)'],
+                      ['viajesMediosPorKm', 'Moto · 15 a menos de 35 km (USD/km)'],
+                      ['viajesLargosPorKm', 'Moto · desde 35 km (USD/km)'],
+                      ['carroViajesDesde1KmPorKm', 'Carro · menos de 15 km (USD/km)'],
+                      ['carroViajesMediosPorKm', 'Carro · 15 a menos de 35 km (USD/km)'],
+                      ['carroViajesLargosPorKm', 'Carro · desde 35 km (USD/km)'],
                       ['tarifaMinima', 'Moto · mínimo (USD)'],
                       ['carroTarifaMinima', 'Carro · mínimo (USD)']
                     ]
@@ -7550,18 +7777,28 @@ export default function App() {
                 </div>
                 {perfilPublico.rol === 'repartidor' && (
                   <div className="space-y-3">
+                    {perfilPublico.vehiculo_foto && (
+                      <img
+                        src={perfilPublico.vehiculo_foto}
+                        alt={`Vehículo de ${perfilPublico.nombre}`}
+                        className="max-h-48 w-full rounded-2xl border border-slate-200 object-cover dark:border-slate-700"
+                      />
+                    )}
                     <p className="text-xs"><strong>Vehículo:</strong> {perfilPublico.vehiculo || 'No registrado'}</p>
                     <div className={`grid grid-cols-2 gap-2 rounded-xl border p-3 text-[11px] ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-100 bg-slate-50'}`}>
                       <p><strong>Servicios:</strong> {perfilPublico.servicios_completados}</p>
                       <p><strong>Tipo:</strong> {perfilPublico.tipo_vehiculo === 'moto' ? 'Moto' : 'Carro'}</p>
-                      <p className="col-span-2">
-                        <strong>Pasajeros:</strong>{' '}
-                        {perfilPublico.tipo_vehiculo === 'moto'
-                          ? '1 (sin contar al repartidor)'
-                          : perfilPublico.pasajeros_max == null
+                      {perfilPublico.tipo_vehiculo === 'carro' && (
+                        <p className="col-span-2">
+                          <strong>Pasajeros:</strong>{' '}
+                          {perfilPublico.pasajeros_max == null
                             ? 'No especificado'
                             : `${perfilPublico.pasajeros_max} (sin contar al conductor)`}
-                      </p>
+                        </p>
+                      )}
+                      {perfilPublico.tipo_vehiculo === 'moto' && (
+                        <p className="col-span-2"><strong>Pasajeros:</strong> 1 (sin contar al repartidor)</p>
+                      )}
                       <p className="col-span-2">
                         <strong>Carga máxima:</strong>{' '}
                         {perfilPublico.peso_maximo_kg == null

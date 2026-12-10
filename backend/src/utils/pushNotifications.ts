@@ -170,6 +170,8 @@ export const notifyDriversOfNewOrder = async (pedido: {
   tipo_servicio: string;
   tipo_vehiculo: 'moto' | 'carro';
   publicado_en: string | Date | null;
+  origen_lat: number;
+  origen_lon: number;
 }): Promise<void> => {
   if (!pedido.publicado_en) return;
   const deadline = new Date(new Date(pedido.publicado_en).getTime() + 60_000).toISOString();
@@ -177,7 +179,31 @@ export const notifyDriversOfNewOrder = async (pedido: {
   if (secondsRemaining <= 0) return;
   const progress = Math.max(0, Math.min(12, Math.ceil(secondsRemaining / 5)));
   await ensurePushTargetsTable();
-  const result = await pool.query(
+  const nearby = await pool.query(
+    `SELECT token, platform, distancia FROM (
+       SELECT user_id, token, platform, distancia,
+              ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY distancia) AS dispositivo
+       FROM (
+         SELECT d.user_id, d.token, d.platform,
+                6371.0 * 2 * ASIN(SQRT(LEAST(1,
+                  POWER(SIN(RADIANS($2 - r.lat) / 2), 2)
+                  + COS(RADIANS(r.lat)) * COS(RADIANS($2))
+                  * POWER(SIN(RADIANS($3 - r.lon) / 2), 2)
+                ))) AS distancia
+         FROM notification_devices d
+         JOIN usuarios u ON u.id = d.user_id
+         JOIN repartidor_ubicaciones r ON r.repartidor_id = u.id
+         WHERE u.rol = 'repartidor' AND d.disponible = TRUE
+           AND u.tipo_vehiculo = $1
+           AND r.actualizado_en > CURRENT_TIMESTAMP - INTERVAL '5 minutes'
+       ) ubicaciones
+     ) dispositivos
+     WHERE dispositivo = 1 AND distancia <= 30
+     ORDER BY distancia
+     LIMIT 12`,
+    [pedido.tipo_vehiculo, pedido.origen_lat, pedido.origen_lon]
+  );
+  const allDrivers = nearby.rows.length > 0 ? nearby : await pool.query(
     `SELECT d.token, d.platform
      FROM notification_devices d
      JOIN usuarios u ON u.id = d.user_id
@@ -185,10 +211,10 @@ export const notifyDriversOfNewOrder = async (pedido: {
        AND u.tipo_vehiculo = $1`,
     [pedido.tipo_vehiculo]
   );
-  await sendToTargets(result.rows, {
+  await sendToTargets(allDrivers.rows, {
     kind: 'driver_order',
     orderId: pedido.id,
-    title: 'Nuevo trabajo cerca',
+    title: 'Nuevo trabajo en tu zona',
     body: `${pedido.tipo_servicio === 'viajes' ? 'Viaje' : 'Envío'} disponible · ${secondsRemaining}s\n${'█'.repeat(progress)}${'░'.repeat(12 - progress)}`,
     serviceType: pedido.tipo_servicio,
     deadline
