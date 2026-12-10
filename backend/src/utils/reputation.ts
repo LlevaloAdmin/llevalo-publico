@@ -9,9 +9,9 @@ export const calculateReputationRating = (
   attributedCancellations: number
 ): number => {
   const safeAverage = Number.isFinite(reviewAverage) ? Math.min(5, Math.max(1, reviewAverage)) : 4.5;
-  const safeReviewCount = Math.max(0, Math.floor(reviewCount));
-  const safeCompleted = Math.max(0, Math.floor(completedServices));
-  const safeCancellations = Math.max(0, Math.floor(attributedCancellations));
+  const safeReviewCount = Number.isFinite(reviewCount) ? Math.max(0, Math.floor(reviewCount)) : 0;
+  const safeCompleted = Number.isFinite(completedServices) ? Math.max(0, Math.floor(completedServices)) : 0;
+  const safeCancellations = Number.isFinite(attributedCancellations) ? Math.max(0, Math.floor(attributedCancellations)) : 0;
   const smoothedReviews = (safeAverage * safeReviewCount + 4.5 * 5) / (safeReviewCount + 5);
   const reliability = ((safeCompleted + 8) / (safeCompleted + safeCancellations + 10)) * 5;
   return Number((smoothedReviews * 0.8 + reliability * 0.2).toFixed(2));

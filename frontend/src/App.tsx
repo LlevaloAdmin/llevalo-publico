@@ -177,7 +177,7 @@ interface PerfilPublico {
   peso_maximo_kg: number | null;
   servicios_completados: number;
   pedido_id: number;
-  promedio: number;
+  promedio: number | null;
   cantidad: number;
   total_resenas: number;
   rango: string;
@@ -451,7 +451,7 @@ interface UsuarioAdmin {
   es_empresa: boolean;
   nombre_empresa: string | null;
   saldo_usd: number;
-  promedio: number;
+  promedio: number | null;
   cantidad_resenas: number;
   servicios_completados: number;
   rango: string;
@@ -6998,7 +6998,7 @@ export default function App() {
                           return !consulta || [user.nombre, user.email, user.nombre_empresa || '']
                             .some(valor => valor.toLocaleLowerCase('es').includes(consulta));
                         })
-                        .sort((a, b) => b.promedio - a.promedio
+                        .sort((a, b) => (b.promedio ?? 0) - (a.promedio ?? 0)
                           || b.cantidad_resenas - a.cantidad_resenas
                           || a.nombre.localeCompare(b.nombre, 'es'));
                       if (lista.length === 0) {
@@ -7009,6 +7009,14 @@ export default function App() {
                           {lista.map(user => {
                             const rango = aparienciaRango(user.rango);
                             const IconoRango = rango.Icono;
+                            const promedio = typeof user.promedio === 'number' && Number.isFinite(user.promedio)
+                              ? user.promedio
+                              : null;
+                            const etiquetaPromedio = !user.cantidad_resenas
+                              ? 'Sin calificaciones'
+                              : promedio === null
+                                ? 'Calificación no disponible'
+                                : `${promedio.toFixed(2)} (${user.cantidad_resenas})`;
                             const abierto = usuariosAdminAbiertos.includes(user.id);
                             const pagina = resenasUsuariosAdmin[user.id];
                             return (
@@ -7025,7 +7033,7 @@ export default function App() {
                                     </div>
                                     <p className="mt-1 break-all text-[10px] text-slate-500">{user.email} · cuenta #{user.id}</p>
                                     <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px]">
-                                      <span className="inline-flex items-center gap-1 text-amber-500"><Star size={12} fill="currentColor" />{user.cantidad_resenas ? `${user.promedio.toFixed(2)} (${user.cantidad_resenas})` : 'Sin calificaciones'}</span>
+                                      <span className="inline-flex items-center gap-1 text-amber-500"><Star size={12} fill="currentColor" />{etiquetaPromedio}</span>
                                       {user.rol === 'repartidor' && <span>{user.servicios_completados} servicios · saldo ${user.saldo_usd.toFixed(2)} USD</span>}
                                       <span className="capitalize">{user.es_admin ? 'Administrador' : user.es_empresa ? 'Empresa' : user.rol}</span>
                                     </div>
@@ -7826,7 +7834,11 @@ export default function App() {
                   <div className="flex items-center gap-2 text-amber-500">
                     <Star size={18} fill="currentColor" />
                     <span className="text-lg font-black">
-                      {perfilPublico.cantidad > 0 ? perfilPublico.promedio.toFixed(2) : 'Nuevo'}
+                      {perfilPublico.cantidad > 0
+                        ? perfilPublico.promedio !== null
+                          ? perfilPublico.promedio.toFixed(2)
+                          : 'Calificación no disponible'
+                        : 'Nuevo'}
                     </span>
                     <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-black ${rango.clases}`}>
                       <IconoRango size={13} /> {perfilPublico.rango}

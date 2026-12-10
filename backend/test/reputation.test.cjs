@@ -24,3 +24,7 @@ test('does not turn a single five-star review into a perfect score through servi
 test('keeps unrated accounts in the new rank regardless of service count', () => {
   assert.equal(rankForRating(calculateReputationRating(0, 0, 20, 0), 0), 'Nuevo');
 });
+
+test('keeps reputation finite when an optional service count is missing', () => {
+  assert.equal(Number.isFinite(calculateReputationRating(4.5, 2, 10, Number(undefined))), true);
+});

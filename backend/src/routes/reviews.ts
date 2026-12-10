@@ -121,7 +121,8 @@ router.get('/admin/users', requireAdmin, async (_req: Request, res: Response): P
               p.nombre_empresa, COALESCE(w.saldo_usd, 0)::numeric(12,2) AS saldo_usd,
               COALESCE(reputacion.promedio, 0)::numeric(3,2) AS promedio,
               COALESCE(reputacion.cantidad, 0)::integer AS cantidad_resenas,
-              COALESCE(servicios.total, 0)::integer AS servicios_completados
+              COALESCE(servicios.total, 0)::integer AS servicios_completados,
+              COALESCE(servicios.cancelaciones, 0)::integer AS cancelaciones
        FROM usuarios u
        LEFT JOIN perfiles_empresa p ON p.usuario_id = u.id AND p.activo = TRUE
        LEFT JOIN billeteras_repartidor w ON w.repartidor_id = u.id
