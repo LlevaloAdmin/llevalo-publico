@@ -16,6 +16,7 @@ import { notifyAdminsOfPendingPayment, notifyDriverOfUpdate, notifyDriversOfNewO
 import { asegurarTablasEmpresa, puntoEnVenezuela } from '../utils/business';
 import { asegurarTablasCampanas, calcularDescuentoCampana, liberarReservaCampana, completarReservaCampana, type CampaignRow } from '../utils/campaigns';
 import { asegurarTablasBilletera, registrarComisionEfectivo } from '../utils/courierWallet';
+import { actualizarCalificacionPersistida } from '../utils/reputation';
 import {
   actualizarProgresoCampanasRepartidor,
   asegurarTablasCampanasRepartidor
@@ -233,7 +234,7 @@ const initTables = async () => {
         actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
       INSERT INTO configuracion_metodos_pago (metodo, activo)
-      VALUES ('pago_movil', TRUE), ('binance', FALSE)
+      VALUES ('pago_movil', TRUE), ('binance', FALSE), ('efectivo', TRUE)
       ON CONFLICT (metodo) DO NOTHING;
 
       CREATE TABLE IF NOT EXISTS configuracion_binance (
@@ -579,10 +580,10 @@ const expirarPedidoSiCorresponde = async (client: PoolClient, id: number): Promi
   }
 
   const detalle = pedido.metodo_pago === 'saldo_corporativo' && nuevoEstadoPago === 'reembolsado'
-    ? 'No hubo postulaciones en 60 segundos; el saldo anterior quedó registrado para conciliación manual.'
+    ? 'No hubo postulaciones en 120 segundos; el saldo anterior quedó registrado para conciliación manual.'
     : metodoPagoRequiereRevisionManual(pedido.metodo_pago) && nuevoEstadoPago === 'reembolso_pendiente'
-      ? 'No hubo postulaciones en 60 segundos; el pago quedó pendiente de verificación para reembolso.'
-      : 'No hubo postulaciones en 60 segundos y el pedido se canceló automáticamente.';
+      ? 'No hubo postulaciones en 120 segundos; el pago quedó pendiente de verificación para reembolso.'
+      : 'No hubo postulaciones en 120 segundos y el pedido se canceló automáticamente.';
   await client.query(
     `INSERT INTO historial_pagos
      (pedido_id, actor_rol, accion, metodo_pago, estado_pago, monto, referencia_pago, detalle)
@@ -607,7 +608,7 @@ const procesarPedidosExpirados = async () => {
        FROM pedidos p
        WHERE p.estado IN ('pendiente', 'postulado')
          AND p.publicado_en IS NOT NULL
-         AND p.publicado_en <= CURRENT_TIMESTAMP - INTERVAL '60 seconds'
+         AND p.publicado_en <= CURRENT_TIMESTAMP - INTERVAL '120 seconds'
          AND (p.metodo_pago NOT IN ('pago_movil', 'binance') OR p.estado_pago = 'pagado')
          AND NOT EXISTS (
            SELECT 1 FROM postulaciones po
@@ -816,15 +817,13 @@ router.post('/', requireRole('cliente'), async (req: Request, res: Response): Pr
         await client.query('ROLLBACK');
         return res.status(400).json({ error: 'Ingresa una referencia válida para el método de pago elegido.' });
       }
-      if (metodoPago !== 'efectivo') {
-        const metodoActivo = await client.query(
-          'SELECT activo FROM configuracion_metodos_pago WHERE metodo = $1 FOR SHARE',
-          [metodoPago]
-        );
-        if (!metodoActivo.rows[0]?.activo) {
-          await client.query('ROLLBACK');
-          return res.status(409).json({ error: 'Este método de pago está desactivado. Elige otro método.' });
-        }
+      const metodoActivo = await client.query(
+        'SELECT activo FROM configuracion_metodos_pago WHERE metodo = $1 FOR SHARE',
+        [metodoPago]
+      );
+      if (!metodoActivo.rows[0]?.activo) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'Este método de pago está desactivado. Elige otro método.' });
       }
 
       if (metodoPago === 'pago_movil') {
@@ -1138,7 +1137,7 @@ router.post('/:id/postular', requireRole('repartidor'), async (req: Request, res
     if (solicitudExpirada(pedido.rows[0].publicado_en)
       && await expirarPedidoSiCorresponde(client, id)) {
       await client.query('COMMIT');
-      return res.status(409).json({ error: 'El pedido venció porque ningún repartidor se postuló en 60 segundos.' });
+      return res.status(409).json({ error: 'El pedido venció porque ningún repartidor se postuló en 120 segundos.' });
     }
 
     const repartidor = await client.query(
@@ -1606,6 +1605,7 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
         `Canceló el pedido ${codigoPedido(id)} (${cancelado.rows[0].tipo_servicio}) por $${cancelado.rows[0].tarifa}, pagado con ${cancelado.rows[0].metodo_pago}. ${cancelado.rows[0].origen_texto} → ${cancelado.rows[0].destino_texto}.`,
         id
       );
+      await actualizarCalificacionPersistida(client, authUser.id);
       await client.query('COMMIT');
       const estadoPagoFinal = cancelado.rows[0].estado_pago;
       const mensaje = estadoPagoFinal === 'reembolso_pendiente'
@@ -1696,6 +1696,7 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
         `Canceló el pedido ${codigoPedido(id)} antes de iniciar (${pedido.tipo_servicio}) por $${pedido.tarifa}, pagado con ${pedido.metodo_pago}. ${pedido.origen_texto} → ${pedido.destino_texto}.`,
         id
       );
+      await actualizarCalificacionPersistida(client, authUser.id);
       await client.query('COMMIT');
       return res.json({
         mensaje: 'Trabajo cancelado. El cliente puede crear una nueva solicitud.',
@@ -1923,7 +1924,9 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
       await completarReservaCampana(client, id);
       if (pedido.repartidor_id) {
         await actualizarProgresoCampanasRepartidor(client, Number(pedido.repartidor_id));
+        await actualizarCalificacionPersistida(client, Number(pedido.repartidor_id));
       }
+      await actualizarCalificacionPersistida(client, Number(pedido.cliente_id));
       await crearArchivoChatAdmin(client, pedidoFinalizado);
       await registrarActividad(
         client,

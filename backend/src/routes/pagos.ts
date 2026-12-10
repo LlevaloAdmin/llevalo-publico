@@ -276,7 +276,7 @@ router.put('/admin/binance', requireAdmin, adminActionRateLimit, async (req: Req
 router.put('/admin/metodos/:metodo', requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
   const metodo = typeof req.params.metodo === 'string' ? req.params.metodo : '';
   const activo = req.body?.activo;
-  if (!['pago_movil', 'binance'].includes(metodo) || typeof activo !== 'boolean') {
+  if (!['pago_movil', 'binance', 'efectivo'].includes(metodo) || typeof activo !== 'boolean') {
     res.status(400).json({ error: 'El método o su estado no son válidos.' });
     return;
   }
@@ -287,7 +287,7 @@ router.put('/admin/metodos/:metodo', requireAdmin, adminActionRateLimit, async (
     client = await pool.connect();
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(827341, 1)');
-    if (activo) {
+    if (activo && metodo !== 'efectivo') {
       const config = metodo === 'pago_movil'
         ? await client.query(
           `SELECT 1 FROM configuracion_pago_movil

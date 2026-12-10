@@ -187,6 +187,7 @@ interface PerfilPublico {
     comentario: string;
     tipo_servicio: string;
     creado_en: string;
+    evaluador_rol: 'cliente' | 'repartidor';
   }>;
 }
 
@@ -608,6 +609,8 @@ interface PedidoBusquedaAdmin extends PedidoReal {
 
 const API_URL = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '')
   || (import.meta.env.DEV ? `http://${window.location.hostname}:5000` : '');
+const VENTANA_SOLICITUD_MS = 120_000;
+const VENTANA_SOLICITUD_SEGUNDOS = VENTANA_SOLICITUD_MS / 1000;
 
 const assertApiConfigured = () => {
   if (!API_URL) throw new Error('El servicio de solicitudes no está configurado. Inténtalo más tarde.');
@@ -690,11 +693,11 @@ const aparienciaRango = (rango: string) => {
 };
 
 const rangosReputacion = [
-  { nombre: 'Diamante', criterio: 'Promedio de 4.80 a 5.00 estrellas.' },
-  { nombre: 'Platino', criterio: 'Promedio de 4.50 a 4.79 estrellas.' },
-  { nombre: 'Oro', criterio: 'Promedio de 4.00 a 4.49 estrellas.' },
-  { nombre: 'Plata', criterio: 'Promedio de 3.00 a 3.99 estrellas.' },
-  { nombre: 'Bronce', criterio: 'Promedio menor de 3.00 estrellas.' },
+  { nombre: 'Diamante', criterio: 'Calificación ponderada de 4.80 a 5.00.' },
+  { nombre: 'Platino', criterio: 'Calificación ponderada de 4.50 a 4.79.' },
+  { nombre: 'Oro', criterio: 'Calificación ponderada de 4.00 a 4.49.' },
+  { nombre: 'Plata', criterio: 'Calificación ponderada de 3.00 a 3.99.' },
+  { nombre: 'Bronce', criterio: 'Calificación ponderada menor de 3.00.' },
   { nombre: 'Nuevo', criterio: 'Aún no tienes calificaciones.' }
 ] as const;
 
@@ -1049,6 +1052,7 @@ export default function App() {
   const [campanasDisponibles, setCampanasDisponibles] = useState<CampanaDisponible[]>([]);
   const [campanaSeleccionada, setCampanaSeleccionada] = useState<number | null>(null);
   const [seccionAdmin, setSeccionAdmin] = useState<SeccionAdmin>('actividad');
+  const [seccionPerfil, setSeccionPerfil] = useState<'cuenta' | 'vehiculo' | 'reputacion' | 'ayuda'>('cuenta');
   const [modoBusquedaAdmin, setModoBusquedaAdmin] = useState<ModoBusquedaAdmin>('codigo');
   const [busquedaAdmin, setBusquedaAdmin] = useState('');
   const [fechaBusquedaAdmin, setFechaBusquedaAdmin] = useState('');
@@ -1539,8 +1543,8 @@ export default function App() {
     if (!pedidoFinalizadoAnimacion) return;
     const resenaEnviada = resenaFinalizacion.pedidoId === pedidoFinalizadoAnimacion.id
       && resenaFinalizacion.enviada;
-    if (usuario?.rol === 'cliente'
-      && pedidoFinalizadoAnimacion.cliente_id === usuario.id
+    if (usuario
+      && (pedidoFinalizadoAnimacion.cliente_id === usuario.id || pedidoFinalizadoAnimacion.repartidor_id === usuario.id)
       && pedidoFinalizadoAnimacion.repartidor_id
       && !resenaEnviada) return;
     const timer = window.setTimeout(() => setPedidoFinalizadoAnimacion(null), 7000);
@@ -2052,8 +2056,8 @@ export default function App() {
       if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo cargar la información de pago'));
       const data: ConfiguracionPago = await response.json();
       setConfiguracionPago(data);
-      if (metodoPagoViaje !== 'efectivo' && !data.metodos?.[metodoPagoViaje]) {
-        const metodoActivo = (['pago_movil', 'binance'] as const).find(metodo => data.metodos?.[metodo]);
+      if (!data.metodos?.[metodoPagoViaje]) {
+        const metodoActivo = (['pago_movil', 'binance', 'efectivo'] as const).find(metodo => data.metodos?.[metodo]);
         setMetodoPagoViaje(metodoActivo ?? 'efectivo');
       }
     } catch (error) {
@@ -2596,7 +2600,7 @@ export default function App() {
       });
       if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo actualizar el método de pago'));
       await cargarPanelAdmin();
-      setMensajeAdmin(`${metodo === 'binance' ? 'Binance Pay' : 'Pago Móvil'} ${activo ? 'activado' : 'desactivado'}.`);
+      setMensajeAdmin(`${metodo === 'binance' ? 'Binance Pay' : metodo === 'efectivo' ? 'Efectivo' : 'Pago Móvil'} ${activo ? 'activado' : 'desactivado'}.`);
     } catch (error) {
       setErrorAdmin(error instanceof Error ? error.message : 'No se pudo actualizar el método de pago.');
     }
@@ -2671,7 +2675,7 @@ export default function App() {
       void cargarTarifas();
       return;
     }
-    if (!campanaCubreTotal && metodoPagoViaje !== 'efectivo' && !configuracionPago?.metodos?.[metodoPagoViaje]) {
+    if (!campanaCubreTotal && !configuracionPago?.metodos?.[metodoPagoViaje]) {
       alert('Ese método de pago está desactivado. Elige otro método.');
       void cargarConfiguracionPago();
       return;
@@ -3786,7 +3790,7 @@ export default function App() {
 
   const segundosRestantes = (() => {
     if (pedidoActivoCliente?.estado !== 'pendiente' || !pedidoActivoCliente.publicado_en) return null;
-    const vencimiento = Date.parse(pedidoActivoCliente.publicado_en) + 60_000;
+    const vencimiento = Date.parse(pedidoActivoCliente.publicado_en) + VENTANA_SOLICITUD_MS;
     return Number.isFinite(vencimiento) ? Math.max(0, Math.ceil((vencimiento - horaActual) / 1000)) : null;
   })();
 
@@ -3994,7 +3998,7 @@ export default function App() {
     const solicitudesPorAvisar = solicitudesActivas.filter(pedido => {
       if (pedido.estado !== 'pendiente' || snapshot.notifiedIds.has(pedido.id) || !pedido.publicado_en) return false;
       const publicadoEn = Date.parse(pedido.publicado_en);
-      return Number.isFinite(publicadoEn) && publicadoEn + 60_000 > horaActual;
+      return Number.isFinite(publicadoEn) && publicadoEn + VENTANA_SOLICITUD_MS > horaActual;
     });
     const cambiosPostulacion = snapshotInicializado ? postulacionesReales.filter(postulacion => {
       if (postulacion.repartidor_id !== usuario.id) return false;
@@ -4015,8 +4019,8 @@ export default function App() {
       }
       const publicadoEn = pedido.publicado_en ? Date.parse(pedido.publicado_en) : Number.NaN;
       const secondsRemaining = Number.isFinite(publicadoEn)
-        ? Math.max(0, Math.ceil((publicadoEn + 60_000 - horaActual) / 1000))
-        : 60;
+        ? Math.max(0, Math.ceil((publicadoEn + VENTANA_SOLICITUD_MS - horaActual) / 1000))
+        : VENTANA_SOLICITUD_SEGUNDOS;
       const notice: DriverOrderNotice = {
         id: pedido.id,
         serviceType: etiquetaTipoServicio(pedido.tipo_servicio),
@@ -4083,7 +4087,7 @@ export default function App() {
       if (!snapshot.notifiedIds.has(pedido.id) || !pedido.publicado_en) continue;
       const publicadoEn = Date.parse(pedido.publicado_en);
       if (!Number.isFinite(publicadoEn)) continue;
-      const secondsRemaining = Math.max(0, Math.ceil((publicadoEn + 60_000 - horaActual) / 1000));
+      const secondsRemaining = Math.max(0, Math.ceil((publicadoEn + VENTANA_SOLICITUD_MS - horaActual) / 1000));
       if (secondsRemaining === 0) {
         void clearDriverOrderNotification(pedido.id).catch(error => {
           console.error('No se pudo retirar una notificación vencida:', error);
@@ -4188,15 +4192,17 @@ export default function App() {
     if (!pedido.repartidor_llego_punto_b_en) return 'Llegaste al punto B. Confirma la llegada y, si es efectivo, el pago recibido.';
     return 'Llegaste al punto B. Esperando que el cliente confirme y finalice el servicio.';
   })();
-  const pagoPedidoCompleto = campanaCubreTotal || metodoPagoViaje === 'efectivo' || (Boolean(configuracionPago?.metodos?.[metodoPagoViaje])
-    && (metodoPagoViaje === 'pago_movil'
-      ? Boolean(configuracionPago?.pagoMovil.banco
+  const pagoPedidoCompleto = campanaCubreTotal || (Boolean(configuracionPago?.metodos?.[metodoPagoViaje])
+    && (metodoPagoViaje === 'efectivo'
+      ? true
+      : metodoPagoViaje === 'pago_movil'
+        ? Boolean(configuracionPago?.pagoMovil.banco
         && configuracionPago.pagoMovil.telefono
         && configuracionPago.pagoMovil.cedula
         && configuracionPago.pagoMovil.titular)
         && /^\d{1,10}$/.test(referenciaPago.trim())
-      : Boolean(configuracionPago?.binance.payId || configuracionPago?.binance.email || configuracionPago?.binance.qrUrl)
-        && /^[A-Za-z0-9._-]{1,100}$/.test(referenciaPago.trim())));
+        : Boolean(configuracionPago?.binance.payId || configuracionPago?.binance.email || configuracionPago?.binance.qrUrl)
+          && /^[A-Za-z0-9._-]{1,100}$/.test(referenciaPago.trim())));
 
   const cambiarEstadoRepartidor = async () => {
     if (!usuario || usuario.rol !== 'repartidor' || cambiandoEstadoRepartidor) return;
@@ -4347,6 +4353,13 @@ export default function App() {
             : pedido)
         }
         : current);
+      void authenticatedFetch(`${API_URL}/api/reviews/summary`)
+        .then(async summaryResponse => {
+          if (!summaryResponse.ok) throw new Error(await mensajeErrorApi(summaryResponse, 'No se pudo actualizar el resumen de calificaciones'));
+          return summaryResponse.json() as Promise<ResumenCalificaciones>;
+        })
+        .then(setResumenCalificaciones)
+        .catch(error => console.error('No se pudo actualizar el resumen tras una calificación:', error));
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'No se pudo enviar la calificación.';
@@ -4808,7 +4821,7 @@ export default function App() {
                 {!pedidoActivoCliente && pedidoExpiradoReciente && (
                   <p role="status" className={`rounded-2xl border p-4 text-xs ${darkMode ? 'border-amber-900 bg-amber-950/30 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
                     {pedidoExpiradoReciente.motivo_cancelacion === 'sin_repartidor'
-                      ? 'Tu solicitud anterior se canceló porque ningún repartidor se postuló en 60 segundos.'
+                      ? 'Tu solicitud anterior se canceló porque ningún repartidor se postuló en 120 segundos.'
                       : 'El repartidor canceló la solicitud antes de iniciar el servicio.'}
                   </p>
                 )}
@@ -5273,7 +5286,7 @@ export default function App() {
                 {!pedidoActivoCliente && pedidoExpiradoReciente && (
                   <div role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs font-medium text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
                     {pedidoExpiradoReciente.motivo_cancelacion === 'sin_repartidor'
-                      ? 'La solicitud anterior se canceló automáticamente porque ningún repartidor se postuló en 60 segundos.'
+                      ? 'La solicitud anterior se canceló automáticamente porque ningún repartidor se postuló en 120 segundos.'
                       : 'El repartidor canceló la solicitud antes de iniciar el servicio.'} Envía una nueva cuando quieras.
                   </div>
                 )}
@@ -5724,7 +5737,7 @@ export default function App() {
                                 {!campanaCubreTotal && (
                                 <div className="grid grid-cols-2 gap-2">
                                   {([['pago_movil', 'Pago Móvil'], ['binance', 'Binance Pay'], ['efectivo', 'Efectivo al repartidor']] as const)
-                                    .filter(([metodo]) => metodo === 'efectivo' || configuracionPago?.metodos?.[metodo])
+                                    .filter(([metodo]) => Boolean(configuracionPago?.metodos?.[metodo]))
                                     .map(([metodo, etiqueta]) => (
                                       <button key={metodo} type="button" aria-pressed={metodoPagoViaje === metodo} onClick={() => { setMetodoPagoViaje(metodo); setReferenciaPago(''); }} className={`rounded-xl border px-3 py-2.5 text-xs font-bold transition ${metodoPagoViaje === metodo ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-300'}`}>
                                         {etiqueta}
@@ -5807,7 +5820,9 @@ export default function App() {
                           {([
                             ['pago_movil', 'Pago Móvil'],
                             ['efectivo', 'Efectivo al repartidor']
-                          ] as const).map(([metodo, etiqueta]) => (
+                          ] as const)
+                            .filter(([metodo]) => Boolean(configuracionPago?.metodos?.[metodo]))
+                            .map(([metodo, etiqueta]) => (
                             <button key={metodo} type="button" aria-pressed={metodoPagoViaje === metodo} onClick={() => { setMetodoPagoViaje(metodo); setReferenciaPago(''); }} className={`rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition ${metodoPagoViaje === metodo ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-300'}`}>
                               {etiqueta}
                             </button>
@@ -5854,26 +5869,6 @@ export default function App() {
                   <Navigation size={15} className={ubicacionCargando ? 'animate-pulse' : 'text-[#FF5722]'} />
                   {ubicacionCargando ? 'Buscando...' : 'Mi ubicación'}
                 </button>
-                <button
-                  type="button"
-                  aria-pressed={navegacionRepartidorActiva}
-                  aria-label={navegacionRepartidorActiva ? 'Desactivar indicaciones' : 'Activar indicaciones'}
-                  title={pedidoAsignadoRepartidor ? undefined : 'Las indicaciones estarán disponibles al aceptar un trabajo'}
-                  disabled={!pedidoAsignadoRepartidor}
-                  onClick={() => setPedidoConIndicacionesActivas(
-                    navegacionRepartidorActiva ? null : clavePedidoIndicaciones
-                  )}
-                  className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold shadow-md disabled:cursor-not-allowed disabled:opacity-50 ${
-                    navegacionRepartidorActiva
-                      ? 'border-orange-600 bg-[#FF5722] text-white'
-                      : darkMode
-                        ? 'border-slate-600 bg-slate-800/95 text-slate-100'
-                        : 'border-white/80 bg-white/95 text-slate-800'
-                  }`}
-                >
-                  {navegacionRepartidorActiva ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                  {navegacionRepartidorActiva ? 'Indicaciones activas' : 'Cómo llegar'}
-                </button>
               </div>
               <React.Suspense fallback={<div className="flex h-full w-full items-center justify-center bg-slate-100 text-xs font-bold text-slate-500">Cargando mapa...</div>}>
                 <MapaGoogle
@@ -5909,18 +5904,33 @@ export default function App() {
         {/* --- VISTA REPARTIDOR --- */}
         {activeTab === 'repartidor' && usuario?.rol === 'repartidor' && (
           <div className="space-y-6 py-4">
-            <section className={`space-y-3 rounded-2xl border p-3 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900/90 text-white' : 'border-orange-100 bg-white'}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <details className={`rounded-2xl border shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900/90 text-white' : 'border-orange-100 bg-white'}`}>
+              <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 p-3">
                 <div>
                   <p className="text-[9px] font-bold uppercase tracking-wider text-[#FF5722]">Billetera</p>
                   <h2 className={`text-base font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Saldo y comisiones</h2>
                 </div>
-                {billeteraRepartidor && (
-                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${billeteraRepartidor.bloqueado ? 'bg-red-500/10 text-red-600 dark:text-red-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}>
-                    {billeteraRepartidor.bloqueado ? 'Nuevos trabajos bloqueados' : 'Cuenta habilitada'}
-                  </span>
-                )}
-              </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {billeteraRepartidor && (
+                    <>
+                      <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${billeteraRepartidor.bloqueado ? 'bg-red-500/10 text-red-600 dark:text-red-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}>
+                        {billeteraRepartidor.bloqueado ? 'Bloqueada' : 'Habilitada'}
+                      </span>
+                      <span className="text-right">
+                        <span className="block text-xs font-black">
+                          {billeteraRepartidor.saldoUsd < 0 ? 'Deuda ' : 'Saldo '}
+                          ${Math.abs(billeteraRepartidor.saldoUsd).toFixed(2)} USD
+                        </span>
+                        <span className="block text-[10px] text-slate-500">
+                          {formatoMoneda(Math.abs(billeteraRepartidor.saldoUsd) * billeteraRepartidor.tasaBcv)}
+                        </span>
+                      </span>
+                    </>
+                  )}
+                  <ChevronDown size={16} className="text-slate-500" />
+                </div>
+              </summary>
+              <div className={`space-y-3 border-t p-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
 
               {cargandoBilletera && !billeteraRepartidor ? (
                 <p className="text-xs text-slate-500">Cargando billetera…</p>
@@ -6020,7 +6030,8 @@ export default function App() {
               ) : errorBilletera ? (
                 <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs font-semibold text-red-700 dark:bg-red-950/30 dark:text-red-300">{errorBilletera}</p>
               ) : null}
-            </section>
+              </div>
+            </details>
 
             <section className={`rounded-3xl border p-4 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900/90' : 'border-orange-100 bg-white'}`}>
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -6248,9 +6259,9 @@ export default function App() {
                         const yaPostulado = postulacionesReales.some(post => post.pedido_id === p.id && post.repartidor_id === usuario.id);
                         const publicadoEn = p.publicado_en ? Date.parse(p.publicado_en) : Number.NaN;
                         const segundosDisponibles = Number.isFinite(publicadoEn)
-                          ? Math.max(0, Math.ceil((publicadoEn + 60_000 - horaActual) / 1000))
+                          ? Math.max(0, Math.ceil((publicadoEn + VENTANA_SOLICITUD_MS - horaActual) / 1000))
                           : null;
-                        const progresoSolicitud = segundosDisponibles === null ? 0 : Math.min(100, (segundosDisponibles / 60) * 100);
+                        const progresoSolicitud = segundosDisponibles === null ? 0 : Math.min(100, (segundosDisponibles / VENTANA_SOLICITUD_SEGUNDOS) * 100);
                         return (
                           <div key={p.id} className={`driver-job-card border p-4 rounded-3xl shadow-sm space-y-3 transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${darkMode ? 'bg-slate-900 border-slate-800 text-white hover:border-orange-900' : 'bg-white border-orange-100 hover:border-orange-200'}`}>
                             <div className="flex justify-between items-center">
@@ -6287,7 +6298,7 @@ export default function App() {
                                   role="progressbar"
                                   aria-label="Tiempo de la solicitud"
                                   aria-valuemin={0}
-                                  aria-valuemax={60}
+                                  aria-valuemax={VENTANA_SOLICITUD_SEGUNDOS}
                                   aria-valuenow={segundosDisponibles}
                                   className={`h-1.5 overflow-hidden rounded-full ${darkMode ? 'bg-slate-800' : 'bg-orange-100'}`}
                                 >
@@ -6319,10 +6330,32 @@ export default function App() {
               </div>
 
               <div className="relative lg:col-span-7 h-[min(60dvh,520px)] min-h-[300px] lg:h-[calc(100dvh-140px)] rounded-3xl overflow-hidden border shadow-sm sticky top-20">
-                <button type="button" onClick={() => obtenerUbicacionActual()} disabled={ubicacionCargando} className={`absolute left-3 top-3 z-20 inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold shadow-md disabled:opacity-60 ${darkMode ? 'border-slate-600 bg-slate-800/95 text-slate-100' : 'border-white/80 bg-white/95 text-slate-800'}`}>
-                  <Navigation size={15} className={ubicacionCargando ? 'animate-pulse' : 'text-[#FF5722]'} />
-                  {ubicacionCargando ? 'Buscando...' : 'Mi ubicación'}
-                </button>
+                <div className="absolute left-3 top-3 z-20 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => obtenerUbicacionActual()} disabled={ubicacionCargando} className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold shadow-md disabled:opacity-60 ${darkMode ? 'border-slate-600 bg-slate-800/95 text-slate-100' : 'border-white/80 bg-white/95 text-slate-800'}`}>
+                    <Navigation size={15} className={ubicacionCargando ? 'animate-pulse' : 'text-[#FF5722]'} />
+                    {ubicacionCargando ? 'Buscando...' : 'Mi ubicación'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={navegacionRepartidorActiva}
+                    aria-label={navegacionRepartidorActiva ? 'Desactivar indicaciones' : 'Activar indicaciones'}
+                    title={pedidoAsignadoRepartidor ? undefined : 'Las indicaciones estarán disponibles al aceptar un trabajo'}
+                    disabled={!pedidoAsignadoRepartidor}
+                    onClick={() => setPedidoConIndicacionesActivas(
+                      navegacionRepartidorActiva ? null : clavePedidoIndicaciones
+                    )}
+                    className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold shadow-md disabled:cursor-not-allowed disabled:opacity-50 ${
+                      navegacionRepartidorActiva
+                        ? 'border-orange-600 bg-[#FF5722] text-white'
+                        : darkMode
+                          ? 'border-slate-600 bg-slate-800/95 text-slate-100'
+                          : 'border-white/80 bg-white/95 text-slate-800'
+                    }`}
+                  >
+                    {navegacionRepartidorActiva ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                    {navegacionRepartidorActiva ? 'Indicaciones activas' : 'Cómo llegar'}
+                  </button>
+                </div>
                 {errorUbicacion && (
                   <div role="alert" className="absolute left-3 right-3 top-14 z-20 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-900 shadow">
                     {errorUbicacion}
@@ -6400,12 +6433,10 @@ export default function App() {
                             </button>
                           );
                         })()}
-                        {usuario.rol === 'repartidor' && (
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2 py-1 text-[10px]">
-                            <Package size={13} />
-                            {resumenCalificaciones.total_pedidos} {resumenCalificaciones.total_pedidos === 1 ? 'servicio realizado' : 'servicios realizados'}
-                          </span>
-                        )}
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2 py-1 text-[10px]">
+                          <Package size={13} />
+                          {resumenCalificaciones.total_pedidos} {resumenCalificaciones.total_pedidos === 1 ? 'servicio completado' : 'servicios completados'}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -6430,7 +6461,26 @@ export default function App() {
                 </div>
               )}
 
-              {resumenCalificaciones && (
+              <nav aria-label="Secciones del perfil" className={`grid grid-cols-2 gap-2 border-b p-4 sm:grid-cols-4 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+                {([
+                  ['cuenta', 'Cuenta'],
+                  ...(usuario.rol === 'repartidor' ? [['vehiculo', 'Vehículo'] as const] : []),
+                  ['reputacion', 'Calificaciones'],
+                  ['ayuda', 'Ayuda y seguridad']
+                ] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={seccionPerfil === id}
+                    onClick={() => setSeccionPerfil(id)}
+                    className={`rounded-xl border px-3 py-2.5 text-xs font-bold transition ${seccionPerfil === id ? 'border-[#FF5722] bg-orange-50 text-[#D84315] dark:bg-orange-950/30 dark:text-orange-300' : darkMode ? 'border-slate-800 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+
+              {resumenCalificaciones && seccionPerfil === 'reputacion' && (
                 <section className={`border-b p-5 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`} aria-labelledby="rating-history-title">
                   <div className="mb-4">
                     <h3 id="rating-history-title" className={`text-base font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Calificaciones de pedidos</h3>
@@ -6509,10 +6559,14 @@ export default function App() {
                   )}
                 </section>
               )}
+              {seccionPerfil === 'reputacion' && !resumenCalificaciones && (
+                <p className="p-5 text-xs text-slate-500">Cargando tus calificaciones…</p>
+              )}
 
               {errorPerfil && <p role="alert" className={`mx-5 mt-5 rounded-xl border p-3 text-xs font-semibold md:mx-8 ${darkMode ? 'border-red-900 bg-red-950/30 text-red-300' : 'border-red-200 bg-red-50 text-red-700'}`}>{errorPerfil}</p>}
 
-              <div className={`grid gap-6 p-5 md:p-8 ${usuario.rol === 'repartidor' ? 'md:grid-cols-2' : ''}`}>
+              <div className="grid gap-6 p-5 md:p-8">
+                {seccionPerfil === 'cuenta' && (
                 <div className="space-y-4">
                   <div>
                     <h3 className={`text-base font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Datos de la cuenta</h3>
@@ -6590,8 +6644,9 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+                )}
 
-                {usuario.rol === 'repartidor' && (
+                {usuario.rol === 'repartidor' && seccionPerfil === 'vehiculo' && (
                   <form onSubmit={guardarPerfil} className="space-y-4">
                     <h3 className={`text-base font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Datos del vehículo</h3>
                     <div className={`space-y-3 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-100 bg-slate-50'}`}>
@@ -6704,6 +6759,7 @@ export default function App() {
                   </form>
                 )}
               </div>
+              {seccionPerfil === 'ayuda' && (
               <div className={`border-t p-5 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
                 <div className="mb-5">
                   <SupportContact
@@ -6721,6 +6777,7 @@ export default function App() {
                   <LogOut size={17} /> Cerrar sesión
                 </button>
               </div>
+              )}
             </div>
           </section>
         )}
@@ -6788,35 +6845,37 @@ export default function App() {
             {errorAdmin && <p role="alert" className={`rounded-xl border p-3 text-xs font-semibold ${darkMode ? 'border-red-900 bg-red-950/30 text-red-300' : 'border-red-200 bg-red-50 text-red-700'}`}>{errorAdmin}</p>}
             {mensajeAdmin && <p role="status" className={`rounded-xl border p-3 text-xs font-semibold ${darkMode ? 'border-emerald-900 bg-emerald-950/30 text-emerald-300' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>{mensajeAdmin}</p>}
 
-            <div role="tablist" aria-label="Secciones de administración" className={`admin-section-tabs flex gap-2 overflow-x-auto rounded-2xl border p-2.5 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-white'}`}>
-              {([
-                ['actividad', 'Actividad'],
-                ['solicitudes', 'Solicitudes'],
-                ['pedidos', 'Pedidos'],
-                ['pagos', 'Pagos'],
-                ['tarifas', 'Tarifas'],
-                ['empresas', 'Empresas'],
-                ['campanas', 'Campañas'],
-                ['publicidad', 'Publicidad'],
-                ['usuarios', 'Usuarios'],
-                ['archivos', 'Chats']
-              ] as const).map(([id, label]) => (
-                <button
-                  key={id}
-                  id={`admin-tab-${id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={seccionAdmin === id}
-                  aria-controls="admin-section-panel"
-                  onClick={() => setSeccionAdmin(id)}
-                  className={`shrink-0 rounded-xl px-4 py-2.5 text-xs font-bold transition ${seccionAdmin === id ? 'bg-[#FF5722] text-white shadow-sm' : darkMode ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-orange-50'}`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)] lg:items-start">
+              <nav role="tablist" aria-label="Secciones de administración" className={`grid grid-cols-2 gap-3 rounded-2xl border p-3 sm:grid-cols-4 lg:sticky lg:top-20 lg:grid-cols-1 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-white'}`}>
+                {([
+                  { title: 'Operaciones', items: [['actividad', 'Actividad'], ['solicitudes', 'Solicitudes'], ['pedidos', 'Pedidos']] },
+                  { title: 'Finanzas', items: [['pagos', 'Pagos'], ['tarifas', 'Tarifas']] },
+                  { title: 'Cuentas', items: [['empresas', 'Empresas'], ['usuarios', 'Usuarios']] },
+                  { title: 'Comunidad', items: [['campanas', 'Campañas'], ['publicidad', 'Publicidad'], ['archivos', 'Chats']] }
+                ] as const).map(group => (
+                  <div key={group.title} className="min-w-0">
+                    <p className="mb-1.5 px-2 text-[9px] font-black uppercase tracking-[0.14em] text-slate-400">{group.title}</p>
+                    <div className="grid gap-1">
+                      {group.items.map(([id, label]) => (
+                        <button
+                          key={id}
+                          id={`admin-tab-${id}`}
+                          type="button"
+                          role="tab"
+                          aria-selected={seccionAdmin === id}
+                          aria-controls="admin-section-panel"
+                          onClick={() => setSeccionAdmin(id)}
+                          className={`rounded-xl px-3 py-2.5 text-left text-xs font-bold transition ${seccionAdmin === id ? 'bg-[#FF5722] text-white shadow-sm' : darkMode ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-orange-50'}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </nav>
 
-            <div id="admin-section-panel" role="tabpanel" aria-labelledby={`admin-tab-${seccionAdmin}`} className="space-y-4">
+            <div id="admin-section-panel" role="tabpanel" aria-labelledby={`admin-tab-${seccionAdmin}`} className="min-w-0 space-y-4">
             {seccionAdmin === 'usuarios' && (
               <>
                 <AdminAccordion
@@ -7672,7 +7731,8 @@ export default function App() {
                   <h3 className="text-base font-black">Métodos disponibles</h3>
                   {([
                     ['pago_movil', 'Pago Móvil'],
-                    ['binance', 'Binance Pay']
+                    ['binance', 'Binance Pay'],
+                    ['efectivo', 'Efectivo al repartidor']
                   ] as const).map(([metodo, etiqueta]) => (
                     <label key={metodo} className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
                       <span>
@@ -7688,7 +7748,7 @@ export default function App() {
                       />
                     </label>
                   ))}
-                  <p className="text-[10px] text-slate-500">Siempre debe quedar al menos un método activo. Antes de activar uno, guarda sus datos de recepción.</p>
+                  <p className="text-[10px] text-slate-500">Mantén al menos un método activo. Guarda los datos de recepción antes de activar Pago Móvil o Binance Pay.</p>
                 </div>
 
               </div>
@@ -7729,6 +7789,7 @@ export default function App() {
               </div>
             </AdminAccordion>
             )}
+            </div>
             </div>
           </section>
         )}
@@ -7774,6 +7835,7 @@ export default function App() {
                     );
                   })()}
                   <p className="mt-1 text-[11px] text-slate-500">{perfilPublico.cantidad} {perfilPublico.cantidad === 1 ? 'calificación' : 'calificaciones'}</p>
+                  <p className="mt-1 text-[11px] text-slate-500">{perfilPublico.servicios_completados} {perfilPublico.servicios_completados === 1 ? 'servicio completado' : 'servicios completados'}</p>
                 </div>
                 {perfilPublico.rol === 'repartidor' && (
                   <div className="space-y-3">
@@ -7786,7 +7848,6 @@ export default function App() {
                     )}
                     <p className="text-xs"><strong>Vehículo:</strong> {perfilPublico.vehiculo || 'No registrado'}</p>
                     <div className={`grid grid-cols-2 gap-2 rounded-xl border p-3 text-[11px] ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-100 bg-slate-50'}`}>
-                      <p><strong>Servicios:</strong> {perfilPublico.servicios_completados}</p>
                       <p><strong>Tipo:</strong> {perfilPublico.tipo_vehiculo === 'moto' ? 'Moto' : 'Carro'}</p>
                       {perfilPublico.tipo_vehiculo === 'carro' && (
                         <p className="col-span-2">
@@ -7840,6 +7901,40 @@ export default function App() {
                     </div>
                   </div>
                 )}
+                {perfilPublico.rol === 'cliente' && (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-black">Reseñas recientes</h3>
+                    {perfilPublico.resenas.length === 0 ? (
+                      <p className="rounded-xl bg-slate-50 p-3 text-[11px] text-slate-500 dark:bg-slate-900">Este cliente aún no tiene reseñas.</p>
+                    ) : perfilPublico.resenas.map(resena => (
+                      <article key={resena.id} className={`space-y-2 rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-100 bg-slate-50'}`}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="text-[11px] font-bold">Repartidor verificado · {etiquetaTipoServicio(resena.tipo_servicio)}</p>
+                            <p className="mt-0.5 text-[10px] text-slate-500">{new Date(resena.creado_en).toLocaleDateString('es-VE')}</p>
+                          </div>
+                          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-black text-amber-500">
+                            <Star size={13} fill="currentColor" /> {resena.estrellas}/5
+                          </span>
+                        </div>
+                        {resena.comentario && <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">{resena.comentario}</p>}
+                      </article>
+                    ))}
+                    {perfilPublico.resenas.length < perfilPublico.total_resenas && (
+                      <button
+                        type="button"
+                        onClick={() => void cargarMasResenasPerfil()}
+                        disabled={perfilPublicoCargandoResenas}
+                        className={`inline-flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition disabled:opacity-60 ${darkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-700' : 'border-orange-200 text-[#D84315] hover:bg-orange-50'}`}
+                      >
+                        {perfilPublicoCargandoResenas
+                          ? 'Cargando reseñas…'
+                          : `Mostrar más reseñas (${perfilPublico.total_resenas - perfilPublico.resenas.length})`}
+                        <ChevronDown size={15} />
+                      </button>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -7851,7 +7946,7 @@ export default function App() {
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <h2 id="reputation-ranks-title" className="text-lg font-black">Rangos de reputación</h2>
-                <p className="mt-1 text-xs text-slate-500">Tu rango mejora según las calificaciones que recibes.</p>
+                <p className="mt-1 text-xs text-slate-500">Las reseñas pesan 80%; los servicios completados y las cancelaciones atribuibles, 20%.</p>
               </div>
               <button type="button" aria-label="Cerrar rangos" onClick={() => setRangoModalAbierto(false)} className="rounded-xl p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700">
                 <XCircle size={20} />
@@ -7961,8 +8056,8 @@ export default function App() {
                 ? `Completaste el servicio de ${etiquetaTipoServicio(pedidoFinalizadoAnimacion.tipo_servicio).toLowerCase()}. Gracias por trabajar con Llévalo.`
                 : `Tu servicio de ${etiquetaTipoServicio(pedidoFinalizadoAnimacion.tipo_servicio).toLowerCase()} fue completado. ¡Gracias por elegir Llévalo!`}
             </p>
-            {usuario?.rol === 'cliente'
-              && pedidoFinalizadoAnimacion.cliente_id === usuario.id
+            {usuario
+              && (pedidoFinalizadoAnimacion.cliente_id === usuario.id || pedidoFinalizadoAnimacion.repartidor_id === usuario.id)
               && pedidoFinalizadoAnimacion.repartidor_id
               && (() => {
                 const formulario = resenaFinalizacion.pedidoId === pedidoFinalizadoAnimacion.id
@@ -7986,8 +8081,8 @@ export default function App() {
                     }}
                   >
                     <div className="text-center">
-                      <p className="text-xs font-black">¿Cómo fue tu experiencia con el repartidor?</p>
-                      <div className="mt-2 flex justify-center gap-1" role="group" aria-label="Califica al repartidor de 1 a 5 estrellas">
+                      <p className="text-xs font-black">¿Cómo fue tu experiencia con {usuario.rol === 'cliente' ? 'el repartidor' : 'el cliente'}?</p>
+                      <div className="mt-2 flex justify-center gap-1" role="group" aria-label={`Califica a ${usuario.rol === 'cliente' ? 'el repartidor' : 'el cliente'} de 1 a 5 estrellas`}>
                         {Array.from({ length: 5 }, (_, index) => {
                           const valor = index + 1;
                           return (
@@ -8027,8 +8122,8 @@ export default function App() {
                   </form>
                 );
               })()}
-            {!(usuario?.rol === 'cliente'
-              && pedidoFinalizadoAnimacion.cliente_id === usuario.id
+            {!(usuario
+              && (pedidoFinalizadoAnimacion.cliente_id === usuario.id || pedidoFinalizadoAnimacion.repartidor_id === usuario.id)
               && pedidoFinalizadoAnimacion.repartidor_id) && (
               <button type="button" onClick={() => setPedidoFinalizadoAnimacion(null)} className="mt-6 w-full rounded-2xl bg-emerald-600 px-5 py-3 text-sm font-black text-white transition hover:bg-emerald-700">
                 Continuar

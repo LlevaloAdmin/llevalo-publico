@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { pool } from '../db';
 import { requireAdmin, requireAuth } from '../middleware/auth';
 import { tablasPedidosListas } from './pedidos';
-import { rankForRating } from '../utils/reputation';
+import { actualizarCalificacionPersistida, calculateReputationRating, rankForRating } from '../utils/reputation';
 import { normalizarComentarioResena } from '../utils/reviewRules';
 import { asegurarTablasEmpresa } from '../utils/business';
 import { asegurarTablasBilletera } from '../utils/courierWallet';
@@ -57,10 +57,16 @@ router.get('/summary', async (req: Request, res: Response): Promise<any> => {
     await ensureReviewsTable();
     const [profileResult, completedOrders] = await Promise.all([
       pool.query(
-        `SELECT COALESCE(AVG(estrellas), 0)::numeric(3,2) AS promedio,
-                COUNT(*)::integer AS cantidad
-         FROM evaluaciones_usuarios
-         WHERE evaluado_id = $1`,
+        `SELECT COALESCE((SELECT AVG(estrellas) FROM evaluaciones_usuarios
+                          WHERE evaluado_id = $1), 0)::numeric(3,2) AS promedio,
+                (SELECT COUNT(*)::integer FROM evaluaciones_usuarios
+                 WHERE evaluado_id = $1) AS cantidad,
+                (SELECT COUNT(*)::integer FROM pedidos
+                 WHERE estado = 'completado' AND (cliente_id = $1 OR repartidor_id = $1)) AS servicios_completados,
+                (SELECT COUNT(*)::integer FROM pedidos
+                 WHERE estado = 'cancelado'
+                   AND ((cliente_id = $1 AND motivo_cancelacion = 'cliente_cancelado')
+                     OR (repartidor_id = $1 AND motivo_cancelacion = 'repartidor_cancelado'))) AS cancelaciones_atribuidas`,
         [authUser.id]
       ),
       pool.query(
@@ -82,8 +88,14 @@ router.get('/summary', async (req: Request, res: Response): Promise<any> => {
       )
     ]);
 
-    const promedio = Number(profileResult.rows[0]?.promedio ?? 0);
     const cantidad = Number(profileResult.rows[0]?.cantidad ?? 0);
+    const promedio = calculateReputationRating(
+      Number(profileResult.rows[0]?.promedio ?? 0),
+      cantidad,
+      Number(profileResult.rows[0]?.servicios_completados ?? 0),
+      Number(profileResult.rows[0]?.cancelaciones_atribuidas ?? 0)
+    );
+    await pool.query('UPDATE usuarios SET calificacion = $2 WHERE id = $1', [authUser.id, promedio]);
     const totalPedidos = Number(completedOrders.rows[0]?.total_pedidos ?? 0);
     res.json({
       perfil: { promedio, cantidad, rango: rankForRating(promedio, cantidad) },
@@ -124,8 +136,14 @@ router.get('/admin/users', requireAdmin, async (_req: Request, res: Response): P
                     AND e.evaluado_id = pedido_resena.repartidor_id))
        ) reputacion ON TRUE
        LEFT JOIN LATERAL (
-         SELECT COUNT(*) AS total FROM pedidos pedido
-         WHERE pedido.repartidor_id = u.id AND pedido.estado = 'completado'
+         SELECT COUNT(*) FILTER (WHERE pedido.estado = 'completado') AS total,
+                COUNT(*) FILTER (
+                  WHERE pedido.estado = 'cancelado'
+                    AND ((u.rol = 'cliente' AND pedido.cliente_id = u.id AND pedido.motivo_cancelacion = 'cliente_cancelado')
+                      OR (u.rol = 'repartidor' AND pedido.repartidor_id = u.id AND pedido.motivo_cancelacion = 'repartidor_cancelado'))
+                ) AS cancelaciones
+         FROM pedidos pedido
+         WHERE pedido.cliente_id = u.id OR pedido.repartidor_id = u.id
        ) servicios ON TRUE
        ORDER BY u.es_admin DESC,
                 COALESCE(reputacion.promedio, 0) DESC,
@@ -134,8 +152,13 @@ router.get('/admin/users', requireAdmin, async (_req: Request, res: Response): P
     );
     res.json({
       usuarios: result.rows.map(user => {
-        const promedio = Number(user.promedio);
         const cantidad = Number(user.cantidad_resenas);
+        const promedio = calculateReputationRating(
+          Number(user.promedio),
+          cantidad,
+          Number(user.servicios_completados),
+          Number(user.cancelaciones)
+        );
         return {
           ...user,
           es_admin: user.es_admin === true,
@@ -143,6 +166,7 @@ router.get('/admin/users', requireAdmin, async (_req: Request, res: Response): P
           promedio,
           cantidad_resenas: cantidad,
           servicios_completados: Number(user.servicios_completados),
+          cancelaciones_atribuidas: Number(user.cancelaciones),
           saldo_usd: Number(user.saldo_usd),
           rango: rankForRating(promedio, cantidad)
         };
@@ -259,7 +283,12 @@ router.get('/profile/:id', async (req: Request, res: Response): Promise<any> => 
                            AND e.evaluado_id = pedido_resena.repartidor_id))
               ) AS cantidad,
               (SELECT COUNT(*)::integer FROM pedidos servicios
-               WHERE servicios.repartidor_id = u.id AND servicios.estado = 'completado') AS servicios_completados
+               WHERE servicios.estado = 'completado'
+                 AND (servicios.cliente_id = u.id OR servicios.repartidor_id = u.id)) AS servicios_completados,
+              (SELECT COUNT(*)::integer FROM pedidos cancelados
+               WHERE cancelados.estado = 'cancelado'
+                 AND ((u.rol = 'cliente' AND cancelados.cliente_id = u.id AND cancelados.motivo_cancelacion = 'cliente_cancelado')
+                   OR (u.rol = 'repartidor' AND cancelados.repartidor_id = u.id AND cancelados.motivo_cancelacion = 'repartidor_cancelado'))) AS cancelaciones_atribuidas
        FROM usuarios u
        JOIN pedidos pedido_perfil ON pedido_perfil.id = $3
        WHERE u.id = $2
@@ -278,7 +307,7 @@ router.get('/profile/:id', async (req: Request, res: Response): Promise<any> => 
                ))
                OR (p.repartidor_id = $1 AND p.cliente_id = $2)
                OR (p.cliente_id = $2 AND p.estado IN ('pendiente', 'postulado')
-                   AND p.publicado_en > CURRENT_TIMESTAMP - INTERVAL '60 seconds'
+                   AND p.publicado_en > CURRENT_TIMESTAMP - INTERVAL '120 seconds'
                    AND EXISTS (SELECT 1 FROM usuarios viewer WHERE viewer.id = $1 AND viewer.rol = 'repartidor'))
                OR (p.cliente_id = $2 AND EXISTS (
                  SELECT 1 FROM postulaciones po
@@ -293,21 +322,26 @@ router.get('/profile/:id', async (req: Request, res: Response): Promise<any> => 
     }
 
     const profile = result.rows[0];
-    const reviews = profile.rol === 'repartidor'
-      ? await pool.query(
-        `SELECT e.id, e.estrellas, e.comentario, e.creado_en, p.tipo_servicio
-         FROM evaluaciones_usuarios e
-         JOIN pedidos p ON p.id = e.pedido_id
-        WHERE e.evaluado_id = $1
-          AND e.evaluador_id = p.cliente_id
-          AND e.evaluado_id = p.repartidor_id
-          AND p.estado = 'completado'
-         ORDER BY e.creado_en DESC
-         LIMIT $3 OFFSET $2`,
-        [profileId, offset, offset === 0 ? 3 : 10]
-      )
-      : { rows: [] };
-    const promedio = Number(profile.promedio);
+    const reviews = await pool.query(
+      `SELECT e.id, e.estrellas, e.comentario, e.creado_en, p.tipo_servicio,
+              evaluador.rol AS evaluador_rol
+       FROM evaluaciones_usuarios e
+       JOIN pedidos p ON p.id = e.pedido_id
+       JOIN usuarios evaluador ON evaluador.id = e.evaluador_id
+       WHERE e.evaluado_id = $1
+         AND p.estado = 'completado'
+         AND ((e.evaluado_id = p.repartidor_id AND e.evaluador_id = p.cliente_id)
+           OR (e.evaluado_id = p.cliente_id AND e.evaluador_id = p.repartidor_id))
+       ORDER BY e.creado_en DESC
+       LIMIT $3 OFFSET $2`,
+      [profileId, offset, offset === 0 ? 3 : 10]
+    );
+    const promedio = calculateReputationRating(
+      Number(profile.promedio),
+      Number(profile.cantidad),
+      Number(profile.servicios_completados ?? 0),
+      Number(profile.cancelaciones_atribuidas ?? 0)
+    );
     const cantidad = Number(profile.cantidad);
     res.json({
       perfil: {
@@ -349,7 +383,10 @@ router.post('/', async (req: Request, res: Response): Promise<any> => {
 
   try {
     await ensureReviewsTable();
-    const inserted = await pool.query(
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const inserted = await client.query(
       `INSERT INTO evaluaciones_usuarios (pedido_id, evaluador_id, evaluado_id, estrellas, comentario)
        SELECT p.id, $2,
               CASE WHEN p.cliente_id = $2 THEN p.repartidor_id ELSE p.cliente_id END,
@@ -362,27 +399,29 @@ router.post('/', async (req: Request, res: Response): Promise<any> => {
          AND p.cliente_id <> p.repartidor_id
        ON CONFLICT (pedido_id, evaluador_id) DO NOTHING
        RETURNING evaluado_id`,
-      [pedidoId, authUser.id, estrellas, comentario]
-    );
-    if (inserted.rows.length === 0) {
-      return res.status(409).json({ error: 'Solo puedes calificar una vez a la otra persona después de completar un pedido.' });
-    }
+        [pedidoId, authUser.id, estrellas, comentario]
+      );
+      if (inserted.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'Solo puedes calificar una vez a la otra persona después de completar un pedido.' });
+      }
 
-    const aggregate = await pool.query(
-      `UPDATE usuarios
-       SET calificacion = (
-         SELECT AVG(estrellas)::numeric(3,2)
-         FROM evaluaciones_usuarios
-         WHERE evaluado_id = $1
-       )
-       WHERE id = $1
-       RETURNING calificacion`,
-      [inserted.rows[0].evaluado_id]
-    );
-    res.status(201).json({
-      mensaje: 'Gracias por calificar el servicio.',
-      calificacion: Number(aggregate.rows[0]?.calificacion ?? 0)
-    });
+      const calificacion = await actualizarCalificacionPersistida(client, Number(inserted.rows[0].evaluado_id));
+      await client.query('COMMIT');
+      res.status(201).json({
+        mensaje: 'Gracias por calificar el servicio.',
+        calificacion
+      });
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Error al revertir el registro de la calificación:', rollbackError);
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
   } catch (error) {
     console.error('Error guardando la calificación:', error);
     res.status(500).json({ error: 'No se pudo guardar la calificación.' });

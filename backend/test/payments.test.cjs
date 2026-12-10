@@ -24,9 +24,9 @@ test('accepts only numeric payment references up to 10 digits', () => {
   assert.equal(referenciaPagoValida('123abc'), false);
 });
 
-test('expires a published request at 60 seconds, not before', () => {
+test('expires a published request at 120 seconds, not before', () => {
   const publicadoEn = new Date('2026-03-01T12:00:00.000Z');
-  assert.equal(solicitudExpirada(publicadoEn, publicadoEn.getTime() + 59_999), false);
-  assert.equal(solicitudExpirada(publicadoEn, publicadoEn.getTime() + 60_000), true);
-  assert.equal(solicitudExpirada(null, publicadoEn.getTime() + 60_000), false);
+  assert.equal(solicitudExpirada(publicadoEn, publicadoEn.getTime() + 119_999), false);
+  assert.equal(solicitudExpirada(publicadoEn, publicadoEn.getTime() + 120_000), true);
+  assert.equal(solicitudExpirada(null, publicadoEn.getTime() + 120_000), false);
 });

@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 import { pool } from '../db';
 import { asegurarTablasBilletera } from './courierWallet';
-import { rankForRating } from './reputation';
+import { calculateReputationRating, rankForRating } from './reputation';
 
 export type CourierCampaignMetric = 'completed_trips' | 'diamond_days';
 
@@ -99,12 +99,20 @@ export const actualizarProgresoCampanasRepartidor = async (
 ): Promise<CourierCampaignProgress[]> => {
   const [rankResult, campaignsResult] = await Promise.all([
     client.query(
-      `SELECT COALESCE(AVG(e.estrellas), 0)::numeric(3,2) AS promedio,
-              COUNT(e.id)::integer AS cantidad
-       FROM evaluaciones_usuarios e
-       JOIN pedidos p ON p.id = e.pedido_id
-       WHERE e.evaluado_id = $1 AND e.evaluador_id = p.cliente_id
-         AND e.evaluado_id = p.repartidor_id AND p.estado = 'completado'`,
+      `SELECT COALESCE((SELECT AVG(e.estrellas)
+                        FROM evaluaciones_usuarios e
+                        JOIN pedidos p ON p.id = e.pedido_id
+                        WHERE e.evaluado_id = $1 AND e.evaluador_id = p.cliente_id
+                          AND e.evaluado_id = p.repartidor_id AND p.estado = 'completado'), 0)::numeric(3,2) AS promedio,
+              (SELECT COUNT(*)::integer FROM evaluaciones_usuarios e
+               JOIN pedidos p ON p.id = e.pedido_id
+               WHERE e.evaluado_id = $1 AND e.evaluador_id = p.cliente_id
+                 AND e.evaluado_id = p.repartidor_id AND p.estado = 'completado') AS cantidad,
+              (SELECT COUNT(*)::integer FROM pedidos
+               WHERE repartidor_id = $1 AND estado = 'completado') AS servicios_completados,
+              (SELECT COUNT(*)::integer FROM pedidos
+               WHERE repartidor_id = $1 AND estado = 'cancelado'
+                 AND motivo_cancelacion = 'repartidor_cancelado') AS cancelaciones_atribuidas`,
       [repartidorId]
     ),
     client.query<CourierCampaignRow>(
@@ -113,7 +121,14 @@ export const actualizarProgresoCampanasRepartidor = async (
        ORDER BY id`
     )
   ]);
-  const rank = rankForRating(Number(rankResult.rows[0]?.promedio ?? 0), Number(rankResult.rows[0]?.cantidad ?? 0));
+  const rankData = rankResult.rows[0];
+  const rankRating = calculateReputationRating(
+    Number(rankData?.promedio ?? 0),
+    Number(rankData?.cantidad ?? 0),
+    Number(rankData?.servicios_completados ?? 0),
+    Number(rankData?.cancelaciones_atribuidas ?? 0)
+  );
+  const rank = rankForRating(rankRating, Number(rankData?.cantidad ?? 0));
   const activeCampaigns = campaignsResult.rows;
   if (activeCampaigns.length === 0) return [];
 

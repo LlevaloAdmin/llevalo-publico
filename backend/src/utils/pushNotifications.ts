@@ -174,10 +174,10 @@ export const notifyDriversOfNewOrder = async (pedido: {
   origen_lon: number;
 }): Promise<void> => {
   if (!pedido.publicado_en) return;
-  const deadline = new Date(new Date(pedido.publicado_en).getTime() + 60_000).toISOString();
+  const deadline = new Date(new Date(pedido.publicado_en).getTime() + 120_000).toISOString();
   const secondsRemaining = Math.ceil((Date.parse(deadline) - Date.now()) / 1000);
   if (secondsRemaining <= 0) return;
-  const progress = Math.max(0, Math.min(12, Math.ceil(secondsRemaining / 5)));
+  const progress = Math.max(0, Math.min(12, Math.ceil(secondsRemaining / 10)));
   await ensurePushTargetsTable();
   const nearby = await pool.query(
     `SELECT token, platform, distancia FROM (

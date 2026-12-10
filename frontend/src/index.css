@@ -941,21 +941,6 @@ body {
   box-shadow: 0 10px 28px rgb(37 45 39 / 5%);
 }
 
-.admin-section-tabs {
-  padding-inline: 1rem;
-  scroll-padding-inline: 1rem;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
-}
-
-.admin-section-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.admin-section-tabs [role="tab"] {
-  scroll-snap-align: start;
-}
-
 .dark .app-page article[class*="rounded-2xl"],
 .dark .app-page article[class*="rounded-3xl"],
 .dark .app-page section[class*="rounded-3xl"],

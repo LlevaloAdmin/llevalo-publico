@@ -21,5 +21,5 @@ export const solicitudExpirada = (
   const timestamp = publicadoEn instanceof Date
     ? publicadoEn.getTime()
     : typeof publicadoEn === 'string' ? Date.parse(publicadoEn) : Number.NaN;
-  return Number.isFinite(timestamp) && ahora - timestamp >= 60_000;
+  return Number.isFinite(timestamp) && ahora - timestamp >= 120_000;
 };
