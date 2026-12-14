@@ -10,6 +10,7 @@ interface MapaGoogleProps {
   coordsOrigen?: Coordenadas | null;
   coordsDestino?: Coordenadas | null;
   coordsUsuario?: Coordenadas | null;
+  coordsOtroUsuario?: Coordenadas | null;
   modoSeleccion?: 'origen' | 'destino' | null;
   onMapClick?: (lat: number, lng: number) => void;
   onRutaCalculada?: (distanciaKm: number, tiempoMin: number) => void;
@@ -18,6 +19,7 @@ interface MapaGoogleProps {
   interactivo?: boolean;
   mostrarRuta?: boolean;
   mostrarPines?: boolean;
+  rutaDesdeUsuario?: boolean;
   seguirUsuario?: boolean;
   darkMode?: boolean;
   recentrarUsuario?: number;
@@ -47,6 +49,7 @@ export default function MapaGoogle({
   coordsOrigen,
   coordsDestino,
   coordsUsuario,
+  coordsOtroUsuario,
   modoSeleccion,
   onMapClick,
   onRutaCalculada,
@@ -55,6 +58,7 @@ export default function MapaGoogle({
   interactivo = true,
   mostrarRuta = false,
   mostrarPines = false,
+  rutaDesdeUsuario = false,
   seguirUsuario = false,
   darkMode = false,
   recentrarUsuario = 0
@@ -65,6 +69,7 @@ export default function MapaGoogle({
   const markerOrigenRef = useRef<google.maps.Marker | null>(null);
   const markerDestinoRef = useRef<google.maps.Marker | null>(null);
   const markerUsuarioRef = useRef<google.maps.Marker | null>(null);
+  const markerOtroUsuarioRef = useRef<google.maps.Marker | null>(null);
   const routePolylineRef = useRef<google.maps.Polyline | null>(null);
   const onMapClickRef = useRef(onMapClick);
   const onRutaCalculadaRef = useRef(onRutaCalculada);
@@ -142,6 +147,7 @@ export default function MapaGoogle({
       markerOrigenRef.current = null;
       markerDestinoRef.current = null;
       markerUsuarioRef.current = null;
+      markerOtroUsuarioRef.current = null;
       routePolylineRef.current = null;
       mapInstance.current = null;
       librariesRef.current = null;
@@ -201,9 +207,10 @@ export default function MapaGoogle({
     };
 
     actualizarMarcador(markerUsuarioRef, coordsUsuario, '#2563EB', 8, true);
+    actualizarMarcador(markerOtroUsuarioRef, coordsOtroUsuario, '#F97316', 8, true);
     actualizarMarcador(markerOrigenRef, coordsOrigen, '#10B981', mini ? 7 : 10, mostrarPines);
     actualizarMarcador(markerDestinoRef, coordsDestino, '#EF4444', mini ? 7 : 10, mostrarPines);
-  }, [coordsDestino, coordsOrigen, coordsUsuario, mapReady, mini, mostrarPines]);
+  }, [coordsDestino, coordsOrigen, coordsOtroUsuario, coordsUsuario, mapReady, mini, mostrarPines]);
 
   useEffect(() => {
     const map = mapInstance.current;
@@ -217,7 +224,11 @@ export default function MapaGoogle({
 
     const libraries = librariesRef.current;
     if (!libraries) return;
-    const routeKey = `${coordsOrigen.lat},${coordsOrigen.lng};${coordsDestino.lat},${coordsDestino.lng}`;
+    const origenRuta = rutaDesdeUsuario && coordsUsuario ? coordsUsuario : coordsOrigen;
+    const claveUbicacion = rutaDesdeUsuario && coordsUsuario
+      ? `${Math.round(coordsUsuario.lat * 10_000) / 10_000},${Math.round(coordsUsuario.lng * 10_000) / 10_000}`
+      : '';
+    const routeKey = `${claveUbicacion};${coordsOrigen.lat},${coordsOrigen.lng};${coordsDestino.lat},${coordsDestino.lng}`;
 
     const calculateRoute = async (
       key: string,
@@ -264,9 +275,9 @@ export default function MapaGoogle({
     if (routeRequestKeyRef.current !== routeKey) {
       routeRequestKeyRef.current = routeKey;
       rutaActual?.setPath([]);
-      void calculateRoute(routeKey, coordsOrigen, coordsDestino);
+      void calculateRoute(routeKey, origenRuta, coordsDestino);
     }
-  }, [coordsDestino, coordsOrigen, mapReady, mini, mostrarRuta]);
+  }, [coordsDestino, coordsOrigen, coordsUsuario, mapReady, mini, mostrarRuta, rutaDesdeUsuario]);
 
   useEffect(() => {
     const map = mapInstance.current;

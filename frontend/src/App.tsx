@@ -74,6 +74,8 @@ interface PedidoReal {
   estado: 'pendiente' | 'postulado' | 'aceptado' | 'entregado_repartidor' | 'completado' | 'cancelado';
   repartidor_lat?: number;
   repartidor_lon?: number;
+  cliente_lat?: number;
+  cliente_lon?: number;
   created_at?: string;
 }
 
@@ -3388,7 +3390,7 @@ export default function App() {
 
   const cambiarEstadoPedido = useCallback(async (
     pedidoId: number,
-    nuevoEstado: 'entregado_repartidor' | 'llego_punto_b' | 'confirmar_punto_a' | 'confirmar_punto_b' | 'completado' | 'cancelado'
+    nuevoEstado: 'entregado_repartidor' | 'llego_punto_b' | 'confirmar_punto_a' | 'completado' | 'cancelado'
   ) => {
     try {
       const response = await authenticatedFetch(`${API_URL}/api/pedidos/${pedidoId}/estado`, {
@@ -3397,12 +3399,12 @@ export default function App() {
         body: JSON.stringify({ nuevo_estado: nuevoEstado })
       });
       if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo actualizar el estado del pedido'));
-      if (nuevoEstado === 'confirmar_punto_b' || nuevoEstado === 'completado') {
+      if (nuevoEstado === 'completado') {
         setCoordsOrigen(null); setCoordsDestino(null);
         setOrigenInput(''); setDestinoInput('');
       }
       await sincronizarDatos();
-      if (nuevoEstado === 'confirmar_punto_b' || nuevoEstado === 'completado') await cargarBilleteraRepartidor();
+      if (nuevoEstado === 'completado') await cargarBilleteraRepartidor();
     } catch (error) {
       alert(error instanceof Error ? error.message : 'No se pudo actualizar el estado del pedido.');
     }
@@ -4459,6 +4461,21 @@ export default function App() {
   }, [coordsUsuarioGPS, usuario?.rol, pedidoAsignadoRepartidorId]);
 
   useEffect(() => {
+    if (usuario?.rol !== 'cliente'
+      || !pedidoActivoCliente
+      || !['aceptado', 'entregado_repartidor'].includes(pedidoActivoCliente.estado)
+      || !coordsUsuarioGPS) return;
+
+    authenticatedFetch(`${API_URL}/api/pedidos/${pedidoActivoCliente.id}/ubicacion-cliente`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lat: coordsUsuarioGPS.lat, lon: coordsUsuarioGPS.lng })
+    }).then((response) => {
+      if (!response.ok) console.error('No se pudo guardar la ubicación del cliente.');
+    }).catch((error) => console.error('Error enviando ubicación del cliente:', error));
+  }, [coordsUsuarioGPS, pedidoActivoCliente?.estado, pedidoActivoCliente?.id, usuario?.rol]);
+
+  useEffect(() => {
     if (usuario?.rol !== 'repartidor') return;
     const url = `${API_URL}/api/pedidos/ubicacion-disponible`;
     if (!disponiblePushRepartidor || activeTab !== 'repartidor') {
@@ -5411,9 +5428,9 @@ export default function App() {
                                 Punto A confirmado. Esperando que el repartidor llegue al Punto B.
                               </p>
                             ) : (
-                              <button type="button" onClick={() => void cambiarEstadoPedido(pedidoActivoCliente.id, 'confirmar_punto_b')} className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700">
-                                Confirmar llegada al Punto B y finalizar
-                              </button>
+                              <p role="status" className="rounded-xl bg-emerald-50 p-3 text-xs text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">
+                                El repartidor llegó al Punto B. Él finalizará el servicio.
+                              </p>
                             )}
                           </div>
                         )}
@@ -5865,14 +5882,16 @@ export default function App() {
               </div>
               <React.Suspense fallback={<div className="flex h-full w-full items-center justify-center bg-slate-100 text-xs font-bold text-slate-500">Cargando mapa...</div>}>
                 <MapaGoogle
-                  coordsOrigen={coordsOrigen}
-                  coordsDestino={coordsDestino}
-                  coordsUsuario={
-                    coordsUsuarioGPS ||
-                    (pedidoActivoCliente?.repartidor_lat && pedidoActivoCliente?.repartidor_lon
-                      ? { lat: pedidoActivoCliente.repartidor_lat, lng: pedidoActivoCliente.repartidor_lon }
-                      : null)
-                  }
+                  coordsOrigen={pedidoActivoCliente
+                    ? { lat: pedidoActivoCliente.origen_lat, lng: pedidoActivoCliente.origen_lon }
+                    : coordsOrigen}
+                  coordsDestino={pedidoActivoCliente
+                    ? { lat: pedidoActivoCliente.destino_lat, lng: pedidoActivoCliente.destino_lon }
+                    : coordsDestino}
+                  coordsUsuario={coordsUsuarioGPS}
+                  coordsOtroUsuario={pedidoActivoCliente?.repartidor_lat != null && pedidoActivoCliente.repartidor_lon != null
+                    ? { lat: pedidoActivoCliente.repartidor_lat, lng: pedidoActivoCliente.repartidor_lon }
+                    : null}
                   modoSeleccion={modoSeleccionMapa}
                   onMapClick={manejarClicEnMapa}
                   onRutaCalculada={(km, min) => {
@@ -6212,7 +6231,11 @@ export default function App() {
                     )}
 
                     {pedidoAsignadoRepartidor.estado === 'entregado_repartidor' && (
-                      !pedidoAsignadoRepartidor.repartidor_llego_punto_b_en ? (
+                      !pedidoAsignadoRepartidor.cliente_confirmo_punto_a_en ? (
+                        <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                          Llegaste al Punto A. Esperando que el cliente confirme el inicio.
+                        </p>
+                      ) : !pedidoAsignadoRepartidor.repartidor_llego_punto_b_en ? (
                         <button type="button" onClick={() => void cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'llego_punto_b')} className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700">
                           {pedidoAsignadoRepartidor.metodo_pago === 'efectivo'
                             ? 'Llegué al Punto B y recibí el efectivo'
@@ -6344,8 +6367,12 @@ export default function App() {
                         : (pedidoAsignadoRepartidor?.estado === 'entregado_repartidor' ? { lat: pedidoAsignadoRepartidor.destino_lat, lng: pedidoAsignadoRepartidor.destino_lon } : null)
                     }
                     coordsUsuario={coordsUsuarioGPS}
+                    coordsOtroUsuario={pedidoAsignadoRepartidor?.cliente_lat != null && pedidoAsignadoRepartidor.cliente_lon != null
+                      ? { lat: pedidoAsignadoRepartidor.cliente_lat, lng: pedidoAsignadoRepartidor.cliente_lon }
+                      : null}
                     mostrarRuta={Boolean(pedidoAsignadoRepartidor)}
                     mostrarPines={true}
+                    rutaDesdeUsuario={Boolean(pedidoAsignadoRepartidor)}
                     seguirUsuario={activeTab === 'repartidor'}
                     darkMode={darkMode}
                     recentrarUsuario={recentrarMapa}
