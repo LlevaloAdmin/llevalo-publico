@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, Bike, MapPin, ArrowLeft, ArrowRight, Camera, ImagePlus, Mic, MicOff, User, Eye, EyeOff, Clock, Send, Power, Star, Sun, Moon, Monitor, DollarSign, XCircle, Navigation, Volume2, VolumeX, CheckCircle2, Circle, Package, ShoppingBag, CarFront, LogOut, Users, UserRound, ChevronDown, Bell, BellOff, Building2, Award, Crown, Gem, Medal, Sparkles, Trophy, Wallet } from 'lucide-react';
+import { Activity, Bike, MapPin, ArrowLeft, ArrowRight, Camera, ImagePlus, Mic, MicOff, User, Eye, EyeOff, Clock, Send, Power, Star, Sun, Moon, Monitor, DollarSign, XCircle, Navigation, CheckCircle2, Circle, Package, ShoppingBag, CarFront, LogOut, Users, UserRound, ChevronDown, Bell, BellOff, Building2, Award, Crown, Gem, Medal, Sparkles, Trophy, Wallet } from 'lucide-react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
@@ -995,7 +995,6 @@ export default function App() {
   const [errorUbicacion, setErrorUbicacion] = useState('');
   const [billeteraRepartidor, setBilleteraRepartidor] = useState<BilleteraRepartidor | null>(null);
   const billeteraRequestControllerRef = useRef<AbortController | null>(null);
-  const [pedidoConIndicacionesActivas, setPedidoConIndicacionesActivas] = useState<string | null>(null);
   const [campanasRecompensaRepartidor, setCampanasRecompensaRepartidor] = useState<CampanaRecompensaRepartidor[]>([]);
   const [errorCampanasRepartidor, setErrorCampanasRepartidor] = useState('');
   const disponiblePushRepartidor = repartidorOnline && Boolean(coordsUsuarioGPS) && !billeteraRepartidor?.bloqueado;
@@ -3389,7 +3388,7 @@ export default function App() {
 
   const cambiarEstadoPedido = useCallback(async (
     pedidoId: number,
-    nuevoEstado: 'entregado_repartidor' | 'llego_punto_b' | 'confirmar_punto_a' | 'confirmar_punto_b' | 'cancelado'
+    nuevoEstado: 'entregado_repartidor' | 'llego_punto_b' | 'confirmar_punto_a' | 'confirmar_punto_b' | 'completado' | 'cancelado'
   ) => {
     try {
       const response = await authenticatedFetch(`${API_URL}/api/pedidos/${pedidoId}/estado`, {
@@ -3398,12 +3397,12 @@ export default function App() {
         body: JSON.stringify({ nuevo_estado: nuevoEstado })
       });
       if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo actualizar el estado del pedido'));
-      if (nuevoEstado === 'confirmar_punto_b') {
+      if (nuevoEstado === 'confirmar_punto_b' || nuevoEstado === 'completado') {
         setCoordsOrigen(null); setCoordsDestino(null);
         setOrigenInput(''); setDestinoInput('');
       }
       await sincronizarDatos();
-      if (nuevoEstado === 'confirmar_punto_b') await cargarBilleteraRepartidor();
+      if (nuevoEstado === 'confirmar_punto_b' || nuevoEstado === 'completado') await cargarBilleteraRepartidor();
     } catch (error) {
       alert(error instanceof Error ? error.message : 'No se pudo actualizar el estado del pedido.');
     }
@@ -3810,12 +3809,6 @@ export default function App() {
     ? pedidosReales.find(p => p.repartidor_id === usuario.id && (p.estado === 'aceptado' || p.estado === 'entregado_repartidor'))
     : null;
   const pedidoAsignadoRepartidorId = pedidoAsignadoRepartidor?.id;
-  const clavePedidoIndicaciones = pedidoAsignadoRepartidorId && usuario
-    ? `${usuario.id}:${pedidoAsignadoRepartidorId}`
-    : null;
-  const navegacionRepartidorActiva = Boolean(
-    clavePedidoIndicaciones && pedidoConIndicacionesActivas === clavePedidoIndicaciones
-  );
   const pedidosChatCompletados = pedidosReales
     .filter(pedido => pedido.estado === 'completado'
       && Boolean(pedido.completado_en)
@@ -6219,20 +6212,16 @@ export default function App() {
                     )}
 
                     {pedidoAsignadoRepartidor.estado === 'entregado_repartidor' && (
-                      !pedidoAsignadoRepartidor.cliente_confirmo_punto_a_en ? (
-                        <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-                          Llegaste al Punto A. Esperando que el cliente confirme para continuar al Punto B.
-                        </p>
-                      ) : !pedidoAsignadoRepartidor.repartidor_llego_punto_b_en ? (
+                      !pedidoAsignadoRepartidor.repartidor_llego_punto_b_en ? (
                         <button type="button" onClick={() => void cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'llego_punto_b')} className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700">
                           {pedidoAsignadoRepartidor.metodo_pago === 'efectivo'
                             ? 'Llegué al Punto B y recibí el efectivo'
                             : 'Confirmar llegada al Punto B'}
                         </button>
                       ) : (
-                        <p role="status" className="rounded-xl bg-emerald-50 p-3 text-xs text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">
-                          Llegada al Punto B confirmada. Esperando que el cliente finalice el servicio.
-                        </p>
+                        <button type="button" onClick={() => void cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'completado')} className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700">
+                          Finalizar servicio
+                        </button>
                       )
                     )}
                     {renderChatPedido(pedidoAsignadoRepartidor)}
@@ -6335,26 +6324,6 @@ export default function App() {
                     <Navigation size={15} className={ubicacionCargando ? 'animate-pulse' : 'text-[#FF5722]'} />
                     {ubicacionCargando ? 'Buscando...' : 'Mi ubicación'}
                   </button>
-                  <button
-                    type="button"
-                    aria-pressed={navegacionRepartidorActiva}
-                    aria-label={navegacionRepartidorActiva ? 'Desactivar indicaciones' : 'Activar indicaciones'}
-                    title={pedidoAsignadoRepartidor ? undefined : 'Las indicaciones estarán disponibles al aceptar un trabajo'}
-                    disabled={!pedidoAsignadoRepartidor}
-                    onClick={() => setPedidoConIndicacionesActivas(
-                      navegacionRepartidorActiva ? null : clavePedidoIndicaciones
-                    )}
-                    className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold shadow-md disabled:cursor-not-allowed disabled:opacity-50 ${
-                      navegacionRepartidorActiva
-                        ? 'border-orange-600 bg-[#FF5722] text-white'
-                        : darkMode
-                          ? 'border-slate-600 bg-slate-800/95 text-slate-100'
-                          : 'border-white/80 bg-white/95 text-slate-800'
-                    }`}
-                  >
-                    {navegacionRepartidorActiva ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                    {navegacionRepartidorActiva ? 'Indicaciones activas' : 'Cómo llegar'}
-                  </button>
                 </div>
                 {errorUbicacion && (
                   <div role="alert" className="absolute left-3 right-3 top-14 z-20 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-900 shadow">
@@ -6377,7 +6346,6 @@ export default function App() {
                     coordsUsuario={coordsUsuarioGPS}
                     mostrarRuta={Boolean(pedidoAsignadoRepartidor)}
                     mostrarPines={true}
-                    navegacionActiva={Boolean(pedidoAsignadoRepartidor && navegacionRepartidorActiva)}
                     seguirUsuario={activeTab === 'repartidor'}
                     darkMode={darkMode}
                     recentrarUsuario={recentrarMapa}

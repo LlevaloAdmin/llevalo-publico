@@ -301,6 +301,13 @@ interface PedidoArchivoChat {
   completado_en: Date | string;
 }
 
+interface PedidoFinalizacion extends PedidoArchivoChat, Record<string, unknown> {
+  metodo_pago: string;
+  estado_pago: string;
+  tarifa_original: string | number;
+  tarifa_repartidor: string | number;
+}
+
 const crearArchivoChatAdmin = async (client: PoolClient, pedido: PedidoArchivoChat) => {
   const mensajesResult = await client.query(
     `SELECT id, remitente_id, remitente_nombre, mensaje, tipo, media_mime, media_nombre,
@@ -375,6 +382,54 @@ const crearArchivoChatAdmin = async (client: PoolClient, pedido: PedidoArchivoCh
       contenidoComprimido
     ]
   );
+};
+
+const completarPedidoEnTransaccion = async (
+  client: PoolClient,
+  pedido: PedidoFinalizacion,
+  confirmarCliente: boolean
+): Promise<{
+  pedidoFinalizado: PedidoFinalizacion;
+  saldoBilletera: number | null;
+  comisionEfectivo: number;
+}> => {
+  let saldoBilletera: number | null = null;
+  let comisionEfectivo = 0;
+  if (pedido.metodo_pago === 'efectivo' && pedido.repartidor_id) {
+    comisionEfectivo = Number(Math.max(
+      0,
+      Number(pedido.tarifa_original) - Number(pedido.tarifa_repartidor)
+    ).toFixed(2));
+    if (comisionEfectivo > 0) {
+      saldoBilletera = await registrarComisionEfectivo(
+        client,
+        Number(pedido.repartidor_id),
+        pedido.id,
+        comisionEfectivo
+      );
+    }
+  }
+
+  const completado = await client.query(
+    `UPDATE pedidos SET estado = 'completado',
+       cliente_confirmo_punto_b_en = CASE WHEN $2 THEN CURRENT_TIMESTAMP ELSE cliente_confirmo_punto_b_en END,
+       completado_en = CURRENT_TIMESTAMP
+     WHERE id = $1 AND estado = 'entregado_repartidor'
+     RETURNING *`,
+    [pedido.id, confirmarCliente]
+  );
+  const pedidoFinalizado = completado.rows[0] as PedidoFinalizacion | undefined;
+  if (!pedidoFinalizado) throw new Error('El pedido ya no se puede finalizar.');
+
+  await completarReservaCampana(client, pedido.id);
+  if (pedido.repartidor_id) {
+    await actualizarProgresoCampanasRepartidor(client, Number(pedido.repartidor_id));
+    await actualizarCalificacionPersistida(client, Number(pedido.repartidor_id));
+  }
+  await actualizarCalificacionPersistida(client, Number(pedido.cliente_id));
+  await crearArchivoChatAdmin(client, pedidoFinalizado);
+
+  return { pedidoFinalizado, saldoBilletera, comisionEfectivo };
 };
 
 const limpiarChatsExpirados = async () => {
@@ -1528,10 +1583,6 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
   if (!id || !['cancelado', 'entregado_repartidor', 'llego_punto_b', 'confirmar_punto_a', 'confirmar_punto_b', 'completado'].includes(nuevoEstado)) {
     return res.status(400).json({ error: 'El estado solicitado no es válido.' });
   }
-  if (nuevoEstado === 'completado') {
-    return res.status(409).json({ error: 'El servicio solo finaliza cuando el cliente confirma la recepción en el punto B.' });
-  }
-
   if (nuevoEstado === 'cancelado' && authUser.rol === 'cliente') {
     let client: PoolClient | null = null;
     try {
@@ -1828,14 +1879,13 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
              pago_confirmado_por = CASE WHEN metodo_pago = 'efectivo' THEN $2 ELSE pago_confirmado_por END,
              pago_confirmado_en = CASE WHEN metodo_pago = 'efectivo' THEN CURRENT_TIMESTAMP ELSE pago_confirmado_en END
          WHERE id = $1 AND repartidor_id = $2 AND estado = 'entregado_repartidor'
-           AND cliente_confirmo_punto_a_en IS NOT NULL
            AND repartidor_llego_punto_b_en IS NULL
          RETURNING *`,
         [id, authUser.id]
       );
       if (resultado.rows.length === 0) {
         await client.query('ROLLBACK');
-        return res.status(409).json({ error: 'El cliente debe confirmar el punto A antes de que marques tu llegada al punto B.' });
+        return res.status(409).json({ error: 'El pedido no existe o ya confirmaste la llegada al punto B.' });
       }
       const pedido = resultado.rows[0];
       if (pedido.metodo_pago === 'efectivo') {
@@ -1855,7 +1905,7 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
         id
       );
       await client.query('COMMIT');
-      return res.json({ mensaje: 'Punto B confirmado. Esperando confirmación del cliente.', pedido: sanitizarPedidoParaUsuario(pedido) });
+      return res.json({ mensaje: 'Punto B confirmado. Ya puedes finalizar el servicio.', pedido: sanitizarPedidoParaUsuario(pedido) });
     } catch (error) {
       console.error('Error al confirmar llegada al punto B:', error);
       try {
@@ -1895,39 +1945,8 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
         await client.query('ROLLBACK');
         return res.status(409).json({ error: 'El repartidor debe confirmar el efectivo recibido antes de finalizar.' });
       }
-      let saldoBilletera: number | null = null;
-      let comisionEfectivo = 0;
-      if (pedido.metodo_pago === 'efectivo' && pedido.repartidor_id) {
-        comisionEfectivo = Number(Math.max(
-          0,
-          Number(pedido.tarifa_original) - Number(pedido.tarifa_repartidor)
-        ).toFixed(2));
-        if (comisionEfectivo > 0) {
-          saldoBilletera = await registrarComisionEfectivo(
-            client,
-            Number(pedido.repartidor_id),
-            id,
-            comisionEfectivo
-          );
-        }
-      }
-      const completado = await client.query(
-        `UPDATE pedidos SET estado = 'completado',
-           cliente_confirmo_punto_b_en = CURRENT_TIMESTAMP,
-           completado_en = CURRENT_TIMESTAMP
-         WHERE id = $1 AND estado = 'entregado_repartidor'
-           AND cliente_confirmo_punto_b_en IS NULL
-         RETURNING *`,
-        [id]
-      );
-      const pedidoFinalizado = completado.rows[0];
-      await completarReservaCampana(client, id);
-      if (pedido.repartidor_id) {
-        await actualizarProgresoCampanasRepartidor(client, Number(pedido.repartidor_id));
-        await actualizarCalificacionPersistida(client, Number(pedido.repartidor_id));
-      }
-      await actualizarCalificacionPersistida(client, Number(pedido.cliente_id));
-      await crearArchivoChatAdmin(client, pedidoFinalizado);
+      const { pedidoFinalizado, saldoBilletera, comisionEfectivo } =
+        await completarPedidoEnTransaccion(client, pedido as PedidoFinalizacion, true);
       await registrarActividad(
         client,
         authUser.id,
@@ -1940,6 +1959,55 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
       return res.json({ mensaje: 'Servicio finalizado por ambas partes.', pedido: sanitizarPedidoParaUsuario(pedidoFinalizado) });
     } catch (error) {
       console.error('Error al finalizar el servicio:', error);
+      try {
+        await client?.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Error al revertir la finalización del servicio:', rollbackError);
+      }
+      return res.status(500).json({ error: 'No se pudo finalizar el servicio.' });
+    } finally {
+      client?.release();
+    }
+  }
+
+  if (nuevoEstado === 'completado' && authUser.rol === 'repartidor') {
+    let client: PoolClient | null = null;
+    try {
+      client = await pool.connect();
+      await tablasPedidosListas;
+      await asegurarTablasCampanasRepartidor();
+      await client.query('BEGIN');
+      await asegurarTablasBilletera();
+      const resultado = await client.query(
+        `SELECT * FROM pedidos
+         WHERE id = $1 AND repartidor_id = $2 AND estado = 'entregado_repartidor'
+           AND repartidor_llego_punto_b_en IS NOT NULL
+         FOR UPDATE`,
+        [id, authUser.id]
+      );
+      if (resultado.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'Debes confirmar tu llegada al punto B antes de finalizar.' });
+      }
+      const pedido = resultado.rows[0] as PedidoFinalizacion;
+      if (pedido.metodo_pago === 'efectivo' && pedido.estado_pago !== 'pagado') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'Debes confirmar el efectivo recibido antes de finalizar.' });
+      }
+      const { pedidoFinalizado, saldoBilletera, comisionEfectivo } =
+        await completarPedidoEnTransaccion(client, pedido, false);
+      await registrarActividad(
+        client,
+        authUser.id,
+        authUser.rol,
+        'pedido_completado',
+        `Repartidor finalizó el pedido ${codigoPedido(id)} (${pedido.tipo_servicio}).${comisionEfectivo > 0 ? ` Comisión en efectivo de $${comisionEfectivo.toFixed(2)} registrada; saldo del repartidor $${Number(saldoBilletera).toFixed(2)}.` : ''}`,
+        id
+      );
+      await client.query('COMMIT');
+      return res.json({ mensaje: 'Servicio finalizado por el repartidor.', pedido: sanitizarPedidoParaUsuario(pedidoFinalizado) });
+    } catch (error) {
+      console.error('Error al finalizar el servicio como repartidor:', error);
       try {
         await client?.query('ROLLBACK');
       } catch (rollbackError) {
