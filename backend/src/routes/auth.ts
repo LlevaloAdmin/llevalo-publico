@@ -6,12 +6,12 @@ import dns from 'dns/promises';
 import { pool } from '../db';
 import { JWT_SECRET } from '../config';
 import { requireAdmin, requireAuth } from '../middleware/auth';
-import { adminActionRateLimit, emisionCorreoRateLimit, inicioSesionRateLimit, registroRateLimit } from '../middleware/rateLimits';
+import { adminActionRateLimit, emisionCorreoRateLimit, inicioSesionRateLimit, registroRateLimit, restablecimientoClaveRateLimit } from '../middleware/rateLimits';
 import { asegurarTablasActividad, registrarActividad, registrarActividadDirecta } from '../utils/activity';
 import { asegurarTablasCampanas } from '../utils/campaigns';
-import { revocarSesionAutenticada, guardarSesionAutenticada } from '../utils/authSessions';
+import { revocarSesionAutenticada, revocarTodasLasSesionesAutenticadas, guardarSesionAutenticada } from '../utils/authSessions';
 import { JWT_AUDIENCE, JWT_ISSUER } from '../utils/authToken';
-import { enviarAvisoRechazoPostulacion, enviarInvitacionRepartidor, enviarVerificacionCorreo } from '../utils/email';
+import { enviarAvisoRechazoPostulacion, enviarCodigoRestablecimiento, enviarInvitacionRepartidor, enviarVerificacionCorreo } from '../utils/email';
 import {
   normalizarCedulaRegistro,
   normalizarTelefonoRegistro,
@@ -75,6 +75,7 @@ const emitirTokenAcceso = async (
 
 let profileColumnsReady: Promise<void> | null = null;
 let onboardingTablesReady: Promise<void> | null = null;
+let passwordResetTableReady: Promise<void> | null = null;
 let onboardingCleanupDay = '';
 let onboardingCleanupPromise: Promise<void> | null = null;
 
@@ -106,6 +107,35 @@ export const ensureProfileColumns = () => {
     });
   }
   return profileColumnsReady;
+};
+
+const ensurePasswordResetTable = () => {
+  if (!passwordResetTableReady) {
+    passwordResetTableReady = pool.query(`
+      CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        id BIGSERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        code_hash CHAR(64) NOT NULL,
+        reset_token_hash CHAR(64),
+        expires_at TIMESTAMPTZ NOT NULL,
+        reset_token_expires_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        used_at TIMESTAMPTZ,
+        verified_at TIMESTAMPTZ,
+        completed_at TIMESTAMPTZ,
+        attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5)
+      );
+      CREATE INDEX IF NOT EXISTS password_reset_tokens_user_created_idx
+        ON password_reset_tokens (user_id, created_at DESC);
+      CREATE UNIQUE INDEX IF NOT EXISTS password_reset_tokens_token_hash_idx
+        ON password_reset_tokens (reset_token_hash) WHERE reset_token_hash IS NOT NULL;
+    `).then(() => undefined).catch((error) => {
+      passwordResetTableReady = null;
+      console.error('Error preparando la recuperación de contraseña:', error);
+      throw error;
+    });
+  }
+  return passwordResetTableReady;
 };
 
 const ensureOnboardingTables = async () => {
@@ -973,6 +1003,209 @@ router.post('/admin/driver-applications/:id/reject', requireAuth, requireAdmin, 
     return res.status(502).json({ error: 'La postulación fue rechazada, pero no se pudo enviar el aviso por correo.' });
   }
   return res.json({ mensaje: 'Postulación rechazada y notificada.' });
+});
+
+const mensajeSolicitudRestablecimiento =
+  'Si el correo está registrado y verificado, recibirás un código para continuar.';
+const mensajeCodigoRestablecimientoInvalido = 'El código no es válido o venció. Solicita uno nuevo e inténtalo otra vez.';
+const mensajeTokenRestablecimientoInvalido = 'La autorización no es válida o venció. Solicita un código nuevo.';
+
+router.post('/password-reset/request', emisionCorreoRateLimit, async (req: Request, res: Response): Promise<any> => {
+  const email = req.body?.email;
+  if (!correoValido(email)) {
+    return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+  }
+
+  const client = await pool.connect();
+  let emailDestino: string | null = null;
+  let codigo: string | null = null;
+  let tokenId: number | null = null;
+  try {
+    await ensureProfileColumns();
+    await ensurePasswordResetTable();
+    await client.query('BEGIN');
+    const userResult = await client.query(
+      `SELECT id, email FROM usuarios
+       WHERE lower(email) = $1 AND correo_verificado = TRUE
+       FOR UPDATE`,
+      [email.trim().toLowerCase()]
+    );
+    if (userResult.rows.length > 0) {
+      const user = userResult.rows[0] as { id: number; email: string };
+      const recentlyRequested = await client.query(
+        `SELECT 1 FROM password_reset_tokens
+         WHERE user_id = $1 AND created_at > CURRENT_TIMESTAMP - INTERVAL '5 minutes'
+         LIMIT 1`,
+        [user.id]
+      );
+      if (recentlyRequested.rows.length === 0) {
+        await client.query(
+          `UPDATE password_reset_tokens
+           SET used_at = COALESCE(used_at, CURRENT_TIMESTAMP),
+               completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)
+           WHERE user_id = $1 AND completed_at IS NULL`,
+          [user.id]
+        );
+        codigo = crearCodigoVerificacion();
+        const inserted = await client.query(
+          `INSERT INTO password_reset_tokens (user_id, code_hash, expires_at)
+           VALUES ($1, $2, CURRENT_TIMESTAMP + INTERVAL '10 minutes')
+           RETURNING id`,
+          [user.id, hashCodigoVerificacion(codigo, JWT_SECRET)]
+        );
+        tokenId = Number(inserted.rows[0].id);
+        emailDestino = user.email;
+      }
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(rollbackError => {
+      console.error('Error revirtiendo la solicitud de restablecimiento:', rollbackError);
+    });
+    console.error('Error preparando una solicitud de restablecimiento de contraseña:', error);
+    return res.status(500).json({ error: 'No se pudo procesar la solicitud. Inténtalo más tarde.' });
+  } finally {
+    client.release();
+  }
+
+  if (emailDestino && codigo && tokenId !== null) {
+    void enviarCodigoRestablecimiento(emailDestino, codigo).catch(async error => {
+      console.error(
+        'No se pudo enviar un correo de restablecimiento de contraseña:',
+        error instanceof Error ? error.message : 'Error desconocido.'
+      );
+      try {
+        await pool.query(
+          'UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE id = $1 AND used_at IS NULL',
+          [tokenId]
+        );
+      } catch (invalidateError) {
+        console.error('No se pudo invalidar el código de restablecimiento no enviado:', invalidateError);
+      }
+    });
+  }
+
+  return res.status(202).json({ mensaje: mensajeSolicitudRestablecimiento });
+});
+
+router.post('/password-reset/verify', restablecimientoClaveRateLimit, async (req: Request, res: Response): Promise<any> => {
+  const email = req.body?.email;
+  const codigo = req.body?.code;
+  if (!correoValido(email) || typeof codigo !== 'string' || !/^\d{6}$/.test(codigo)) {
+    return res.status(400).json({ error: mensajeCodigoRestablecimientoInvalido });
+  }
+
+  const client = await pool.connect();
+  let resetToken: string | null = null;
+  try {
+    await ensureProfileColumns();
+    await ensurePasswordResetTable();
+    await client.query('BEGIN');
+    const candidate = await client.query(
+      `SELECT r.id, r.code_hash, r.attempts
+       FROM password_reset_tokens r
+       JOIN usuarios u ON u.id = r.user_id
+       WHERE lower(u.email) = $1
+         AND r.used_at IS NULL
+         AND r.expires_at > CURRENT_TIMESTAMP
+         AND r.attempts < 5
+       ORDER BY r.created_at DESC
+       LIMIT 1
+       FOR UPDATE OF r`,
+      [email.trim().toLowerCase()]
+    );
+    if (candidate.rows.length > 0) {
+      const row = candidate.rows[0] as { id: number; code_hash: string; attempts: number };
+      const expectedHash = Buffer.from(hashCodigoVerificacion(codigo, JWT_SECRET), 'hex');
+      const storedHash = Buffer.from(row.code_hash, 'hex');
+      const matches = storedHash.length === expectedHash.length && timingSafeEqual(storedHash, expectedHash);
+      if (matches) {
+        resetToken = crearTokenSeguro();
+        await client.query(
+          `UPDATE password_reset_tokens
+           SET used_at = CURRENT_TIMESTAMP,
+               verified_at = CURRENT_TIMESTAMP,
+               reset_token_hash = $2,
+               reset_token_expires_at = CURRENT_TIMESTAMP + INTERVAL '10 minutes'
+           WHERE id = $1`,
+          [row.id, hashTokenSeguro(resetToken)]
+        );
+      } else {
+        await client.query(
+          `UPDATE password_reset_tokens
+           SET attempts = attempts + 1,
+               used_at = CASE WHEN attempts + 1 >= 5 THEN CURRENT_TIMESTAMP ELSE used_at END
+           WHERE id = $1`,
+          [row.id]
+        );
+      }
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(rollbackError => {
+      console.error('Error revirtiendo la verificación de restablecimiento:', rollbackError);
+    });
+    console.error('Error verificando el código de restablecimiento:', error);
+    return res.status(500).json({ error: 'No se pudo verificar el código. Inténtalo más tarde.' });
+  } finally {
+    client.release();
+  }
+
+  if (!resetToken) return res.status(400).json({ error: mensajeCodigoRestablecimientoInvalido });
+  return res.json({ resetToken });
+});
+
+router.post('/password-reset/complete', restablecimientoClaveRateLimit, async (req: Request, res: Response): Promise<any> => {
+  const resetToken = req.body?.resetToken;
+  const password = req.body?.password;
+  if (typeof resetToken !== 'string' || !/^[a-f0-9]{64}$/i.test(resetToken)) {
+    return res.status(400).json({ error: mensajeTokenRestablecimientoInvalido });
+  }
+  if (!contrasenaValida(password)) {
+    return res.status(400).json({
+      error: 'Usa al menos 8 caracteres con mayúscula, minúscula, número y símbolo.'
+    });
+  }
+
+  const client = await pool.connect();
+  try {
+    await ensureProfileColumns();
+    await ensurePasswordResetTable();
+    await client.query('BEGIN');
+    const validToken = await client.query(
+      `SELECT id, user_id
+       FROM password_reset_tokens
+       WHERE reset_token_hash = $1
+         AND verified_at IS NOT NULL
+         AND reset_token_expires_at > CURRENT_TIMESTAMP
+         AND completed_at IS NULL
+       FOR UPDATE`,
+      [hashTokenSeguro(resetToken)]
+    );
+    if (validToken.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: mensajeTokenRestablecimientoInvalido });
+    }
+
+    const row = validToken.rows[0] as { id: number; user_id: number };
+    const passwordHash = await bcrypt.hash(password, 10);
+    await client.query('UPDATE usuarios SET password_hash = $1 WHERE id = $2', [passwordHash, row.user_id]);
+    await client.query(
+      'UPDATE password_reset_tokens SET completed_at = CURRENT_TIMESTAMP WHERE id = $1',
+      [row.id]
+    );
+    await revocarTodasLasSesionesAutenticadas(client, row.user_id);
+    await client.query('COMMIT');
+    return res.json({ mensaje: 'La contraseña se actualizó. Inicia sesión con tu nueva contraseña.' });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(rollbackError => {
+      console.error('Error revirtiendo el cambio de contraseña:', rollbackError);
+    });
+    console.error('Error completando el restablecimiento de contraseña:', error);
+    return res.status(500).json({ error: 'No se pudo actualizar la contraseña. Inténtalo más tarde.' });
+  } finally {
+    client.release();
+  }
 });
 
 // LOGIN

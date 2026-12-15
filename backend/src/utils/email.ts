@@ -125,6 +125,12 @@ export const enviarVerificacionCorreo = (email: string, codigo: string): Promise
   return enviarCorreo(email, 'Tu código de verificación de Llévalo', texto, html);
 };
 
+export const enviarCodigoRestablecimiento = (email: string, codigo: string): Promise<void> => {
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a"><h1 style="color:#ff5722">Restablece tu contraseña</h1><p>Escribe este código en Llévalo para continuar:</p><p style="font-size:30px;font-weight:bold;letter-spacing:8px;color:#0f172a">${codigo}</p><p>El código vence en 10 minutos y solo se puede usar una vez. Si no solicitaste restablecer tu contraseña, ignora este mensaje.</p></div>`;
+  const texto = `Tu código para restablecer la contraseña de Llévalo es: ${codigo}\n\nVence en 10 minutos y solo se puede usar una vez. Si no solicitaste esta acción, ignora este mensaje.`;
+  return enviarCorreo(email, 'Código para restablecer tu contraseña · Llévalo', texto, html);
+};
+
 export const enviarMensajeAtencion = (
   nombre: string,
   email: string,

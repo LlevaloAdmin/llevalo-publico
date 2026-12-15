@@ -1,7 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const axios = require('axios');
-const { enviarVerificacionCorreo, enviarMensajeAtencion } = require('../dist/utils/email');
+const {
+  enviarCodigoRestablecimiento,
+  enviarVerificacionCorreo,
+  enviarMensajeAtencion
+} = require('../dist/utils/email');
 
 const guardarVariable = (nombre) => ({
   existe: Object.prototype.hasOwnProperty.call(process.env, nombre),
@@ -44,6 +48,35 @@ test('envía el código al relay de Apps Script y detecta errores del relay', as
       enviarVerificacionCorreo('cliente@example.com', '654321'),
       /Límite diario alcanzado/
     );
+  } finally {
+    axios.post = postOriginal;
+    for (const [nombre, anterior] of variables) restaurarVariable(nombre, anterior);
+  }
+});
+
+test('envía códigos temporales de restablecimiento e indica su vencimiento y uso único', async () => {
+  const variables = ['GMAIL_RELAY_URL', 'GMAIL_RELAY_SECRET'].map((nombre) => [
+    nombre,
+    guardarVariable(nombre)
+  ]);
+  const postOriginal = axios.post;
+  let llamada;
+  process.env.GMAIL_RELAY_URL = 'https://script.google.com/macros/s/test-deployment/exec';
+  process.env.GMAIL_RELAY_SECRET = 'test-relay-secret';
+  axios.post = async (url, payload) => {
+    llamada = { url, payload };
+    return { data: { ok: true } };
+  };
+
+  try {
+    await enviarCodigoRestablecimiento('cliente@example.com', '472915');
+    assert.equal(llamada.url, process.env.GMAIL_RELAY_URL);
+    assert.equal(llamada.payload.to, 'cliente@example.com');
+    assert.match(llamada.payload.subject, /restablecer tu contraseña/i);
+    assert.match(llamada.payload.text, /472915/);
+    assert.match(llamada.payload.text, /10 minutos/);
+    assert.match(llamada.payload.text, /una vez/);
+    assert.match(llamada.payload.html, /472915/);
   } finally {
     axios.post = postOriginal;
     for (const [nombre, anterior] of variables) restaurarVariable(nombre, anterior);

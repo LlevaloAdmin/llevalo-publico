@@ -79,3 +79,15 @@ export const revocarSesionAutenticada = async (
     [sessionId, userId]
   );
 };
+
+export const revocarTodasLasSesionesAutenticadas = async (
+  client: PoolClient,
+  userId: number
+): Promise<void> => {
+  await ensureAuthSessions();
+  await client.query(
+    `UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP
+     WHERE user_id = $1 AND revoked_at IS NULL`,
+    [userId]
+  );
+};

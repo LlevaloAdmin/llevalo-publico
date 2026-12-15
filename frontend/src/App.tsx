@@ -811,13 +811,17 @@ export default function App() {
       return null;
     }
   });
-  const [authMode, setAuthMode] = useState<'choice' | 'login' | 'register' | 'pending' | 'action'>(accionCorreoInicial ? 'action' : 'choice');
+  const [authMode, setAuthMode] = useState<'choice' | 'login' | 'register' | 'pending' | 'action' | 'forgot-password' | 'reset-password'>(accionCorreoInicial ? 'action' : 'choice');
   const [authRoleSelection, setAuthRoleSelection] = useState<'cliente' | 'repartidor'>('cliente');
   const [errorAuth, setErrorAuth] = useState('');
   const [mensajeAuth, setMensajeAuth] = useState('');
   const [registroPendiente, setRegistroPendiente] = useState<RegistroPendiente | null>(null);
   const [accionCorreo, setAccionCorreo] = useState<AccionCorreo | null>(accionCorreoInicial);
   const [codigoCorreo, setCodigoCorreo] = useState('');
+  const [codigoRestablecimiento, setCodigoRestablecimiento] = useState('');
+  const [tokenRestablecimiento, setTokenRestablecimiento] = useState('');
+  const [pasoRestablecimiento, setPasoRestablecimiento] = useState<'codigo' | 'password'>('codigo');
+  const [enviandoRestablecimiento, setEnviandoRestablecimiento] = useState(false);
   const [confirmarPassword, setConfirmarPassword] = useState('');
   const [guardandoPerfil, setGuardandoPerfil] = useState(false);
   const [errorPerfil, setErrorPerfil] = useState('');
@@ -3553,6 +3557,94 @@ export default function App() {
     }
   };
 
+  const solicitarCodigoRestablecimiento = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setErrorAuth('');
+    setMensajeAuth('');
+    setEnviandoRestablecimiento(true);
+    try {
+      assertApiConfigured();
+      const response = await fetch(`${API_URL}/api/auth/password-reset/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo procesar la solicitud.');
+      setCodigoRestablecimiento('');
+      setTokenRestablecimiento('');
+      setPasoRestablecimiento('codigo');
+      setMensajeAuth(data.mensaje || 'Si el correo está registrado y verificado, recibirás un código para continuar.');
+      setAuthMode('reset-password');
+    } catch (error) {
+      setErrorAuth(error instanceof Error ? error.message : 'No se pudo procesar la solicitud.');
+    } finally {
+      setEnviandoRestablecimiento(false);
+    }
+  };
+
+  const verificarCodigoRestablecimiento = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setErrorAuth('');
+    setMensajeAuth('');
+    setEnviandoRestablecimiento(true);
+    try {
+      assertApiConfigured();
+      const response = await fetch(`${API_URL}/api/auth/password-reset/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), code: codigoRestablecimiento })
+      });
+      const data: { resetToken?: string; error?: string } = await response.json();
+      if (!response.ok) throw new Error(data.error || 'El código no es válido o venció.');
+      if (typeof data.resetToken !== 'string' || !/^[a-f0-9]{64}$/i.test(data.resetToken)) {
+        throw new Error('No se pudo verificar el código. Solicita uno nuevo.');
+      }
+      setTokenRestablecimiento(data.resetToken);
+      setPasoRestablecimiento('password');
+    } catch (error) {
+      setErrorAuth(error instanceof Error ? error.message : 'No se pudo verificar el código.');
+    } finally {
+      setEnviandoRestablecimiento(false);
+    }
+  };
+
+  const completarRestablecimiento = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!passwordCompleta) {
+      setErrorAuth('Completa todos los requisitos de seguridad de la contraseña.');
+      return;
+    }
+    if (password !== confirmarPassword) {
+      setErrorAuth('Las contraseñas no coinciden.');
+      return;
+    }
+    setErrorAuth('');
+    setMensajeAuth('');
+    setEnviandoRestablecimiento(true);
+    try {
+      assertApiConfigured();
+      const response = await fetch(`${API_URL}/api/auth/password-reset/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resetToken: tokenRestablecimiento, password })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'No se pudo actualizar la contraseña.');
+      setPassword('');
+      setConfirmarPassword('');
+      setCodigoRestablecimiento('');
+      setTokenRestablecimiento('');
+      setPasoRestablecimiento('codigo');
+      setAuthMode('login');
+      setMensajeAuth(data.mensaje || 'Contraseña actualizada. Inicia sesión con tu nueva contraseña.');
+    } catch (error) {
+      setErrorAuth(error instanceof Error ? error.message : 'No se pudo actualizar la contraseña.');
+    } finally {
+      setEnviandoRestablecimiento(false);
+    }
+  };
+
   const handleAuthSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     const esRegistro = authMode === 'register';
@@ -4986,6 +5078,13 @@ export default function App() {
                       setPassword('');
                       setConfirmarPassword('');
                     }
+                    if (authMode === 'forgot-password' || authMode === 'reset-password') {
+                      setCodigoRestablecimiento('');
+                      setTokenRestablecimiento('');
+                      setPassword('');
+                      setConfirmarPassword('');
+                      setPasoRestablecimiento('codigo');
+                    }
                     setAuthMode('choice');
                     setErrorAuth('');
                     setMensajeAuth('');
@@ -5005,13 +5104,21 @@ export default function App() {
                         ? authRoleSelection === 'repartidor' ? 'Postúlate como repartidor' : 'Crea tu cuenta'
                         : authMode === 'pending'
                           ? 'Revisa tu correo'
-                          : accionCorreo?.tipo === 'activar-repartidor' ? 'Activa tu cuenta' : 'Confirma tu correo'}
+                          : authMode === 'forgot-password'
+                            ? 'Recupera tu cuenta'
+                            : authMode === 'reset-password'
+                              ? pasoRestablecimiento === 'codigo' ? 'Revisa tu correo' : 'Nueva contraseña'
+                              : accionCorreo?.tipo === 'activar-repartidor' ? 'Activa tu cuenta' : 'Confirma tu correo'}
                 </h2>
                 <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                   {authMode === 'choice'
                     ? 'Elige cómo quieres continuar'
                     : authMode === 'pending'
                       ? registroPendiente?.etapa === 'revision' ? 'Tu postulación fue recibida para revisión presencial' : 'Necesitamos confirmar tu dirección de correo'
+                      : authMode === 'forgot-password'
+                        ? 'Te enviaremos un código temporal a tu correo'
+                        : authMode === 'reset-password'
+                          ? pasoRestablecimiento === 'codigo' ? 'El código vence en 10 minutos' : 'Elige una contraseña segura para tu cuenta'
                       : authMode === 'action'
                         ? 'Este enlace es personal y de un solo uso'
                         : 'Accede a Llévalo en Carabobo'}
@@ -5080,6 +5187,83 @@ export default function App() {
                     <button type="button" onClick={() => setAuthMode('login')} className={`w-full rounded-xl border px-4 py-3 text-sm font-bold transition ${darkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-orange-200 text-[#D84315] hover:bg-orange-50'}`}>
                       Ir a iniciar sesión
                     </button>
+                  )}
+                </div>
+              ) : authMode === 'forgot-password' ? (
+                <form onSubmit={solicitarCodigoRestablecimiento} className="space-y-4">
+                  {errorAuth && <div role="alert" className={`rounded-xl border p-3 text-xs font-bold ${darkMode ? 'border-red-900 bg-red-950/30 text-red-300' : 'border-red-200 bg-red-50 text-red-700'}`}>{errorAuth}</div>}
+                  {mensajeAuth && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">{mensajeAuth}</p>}
+                  <p className={`rounded-2xl border p-4 text-sm leading-relaxed ${darkMode ? 'border-slate-700 bg-slate-950 text-slate-300' : 'border-orange-100 bg-orange-50 text-slate-600'}`}>
+                    Ingresa el correo asociado a tu cuenta. Si está registrado, recibirás un código para restablecer la contraseña.
+                  </p>
+                  <label className="block text-xs font-bold">
+                    Correo electrónico
+                    <input
+                      type="email"
+                      required
+                      maxLength={254}
+                      autoComplete="email"
+                      value={email}
+                      onChange={event => setEmail(event.target.value)}
+                      placeholder="tu@correo.com"
+                      className={`mt-1 w-full rounded-xl border px-4 py-3 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`}
+                    />
+                  </label>
+                  <button type="submit" disabled={enviandoRestablecimiento} className={`w-full rounded-xl px-4 py-3 text-sm font-bold text-white transition ${enviandoRestablecimiento ? 'cursor-wait bg-slate-400' : 'bg-[#FF5722] hover:bg-[#F4511E]'}`}>
+                    {enviandoRestablecimiento ? 'Enviando…' : 'Enviar código'}
+                  </button>
+                  <button type="button" onClick={() => { setErrorAuth(''); setMensajeAuth(''); setAuthMode('login'); }} className={`w-full rounded-xl border px-4 py-3 text-sm font-bold ${darkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-orange-200 text-[#D84315] hover:bg-orange-50'}`}>
+                    Volver a iniciar sesión
+                  </button>
+                </form>
+              ) : authMode === 'reset-password' ? (
+                <div className="space-y-4">
+                  {errorAuth && <div role="alert" className={`rounded-xl border p-3 text-xs font-bold ${darkMode ? 'border-red-900 bg-red-950/30 text-red-300' : 'border-red-200 bg-red-50 text-red-700'}`}>{errorAuth}</div>}
+                  {mensajeAuth && <p role="status" className={`rounded-2xl border p-4 text-sm leading-relaxed ${darkMode ? 'border-slate-700 bg-slate-950 text-slate-300' : 'border-orange-100 bg-orange-50 text-slate-600'}`}>{mensajeAuth}<span className="mt-1 block break-all font-bold">{email}</span></p>}
+                  {pasoRestablecimiento === 'codigo' ? (
+                    <form onSubmit={verificarCodigoRestablecimiento} className="space-y-4">
+                      <p className={`rounded-2xl border p-4 text-sm leading-relaxed ${darkMode ? 'border-slate-700 bg-slate-950 text-slate-300' : 'border-orange-100 bg-orange-50 text-slate-600'}`}>
+                        Si existe una cuenta verificada con ese correo, recibirás un código. Revisa también la carpeta de spam. Por seguridad, solo se puede solicitar otro cada 5 minutos.
+                      </p>
+                      <label className="block text-xs font-bold">
+                        Código de 6 dígitos
+                        <input
+                          type="text"
+                          required
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          pattern="[0-9]{6}"
+                          maxLength={6}
+                          value={codigoRestablecimiento}
+                          onChange={event => setCodigoRestablecimiento(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                          placeholder="123456"
+                          className={`mt-1 w-full rounded-xl border px-4 py-3 text-center text-lg font-bold tracking-[0.5em] ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`}
+                        />
+                      </label>
+                      <button type="submit" disabled={enviandoRestablecimiento || codigoRestablecimiento.length !== 6} className={`w-full rounded-xl px-4 py-3 text-sm font-bold text-white transition ${enviandoRestablecimiento || codigoRestablecimiento.length !== 6 ? 'cursor-not-allowed bg-slate-400' : 'bg-[#FF5722] hover:bg-[#F4511E]'}`}>
+                        {enviandoRestablecimiento ? 'Verificando…' : 'Verificar código'}
+                      </button>
+                      <button type="button" onClick={() => { setErrorAuth(''); setMensajeAuth(''); setAuthMode('forgot-password'); }} className={`w-full rounded-xl border px-4 py-3 text-xs font-bold ${darkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-orange-200 text-[#D84315] hover:bg-orange-50'}`}>
+                        Solicitar otro código
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={completarRestablecimiento} className="space-y-4">
+                      <label className="block text-xs font-bold">
+                        Nueva contraseña
+                        <input type="password" required minLength={8} maxLength={128} autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} className={`mt-1 w-full rounded-xl border px-4 py-3 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`} />
+                      </label>
+                      <div className={`rounded-xl border p-3 text-[11px] leading-relaxed ${darkMode ? 'border-slate-700 bg-slate-950 text-slate-400' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
+                        Usa al menos 8 caracteres, una mayúscula, una minúscula, un número y un símbolo.
+                      </div>
+                      <label className="block text-xs font-bold">
+                        Confirmar contraseña
+                        <input type="password" required minLength={8} maxLength={128} autoComplete="new-password" value={confirmarPassword} onChange={event => setConfirmarPassword(event.target.value)} className={`mt-1 w-full rounded-xl border px-4 py-3 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`} />
+                      </label>
+                      <button type="submit" disabled={enviandoRestablecimiento || !passwordCompleta || password !== confirmarPassword} className={`w-full rounded-xl px-4 py-3 text-sm font-bold text-white transition ${enviandoRestablecimiento || !passwordCompleta || password !== confirmarPassword ? 'cursor-not-allowed bg-slate-400' : 'bg-[#FF5722] hover:bg-[#F4511E]'}`}>
+                        {enviandoRestablecimiento ? 'Actualizando…' : 'Guardar contraseña'}
+                      </button>
+                    </form>
                   )}
                 </div>
               ) : authMode === 'action' ? (
@@ -5216,6 +5400,21 @@ export default function App() {
                       {mostrarPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </button>
                   </div>
+                  {authMode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorAuth('');
+                        setMensajeAuth('');
+                        setCodigoRestablecimiento('');
+                        setTokenRestablecimiento('');
+                        setAuthMode('forgot-password');
+                      }}
+                      className="mt-2 text-xs font-bold text-[#D84315] underline-offset-2 hover:underline dark:text-orange-300"
+                    >
+                      ¿Olvidaste tu contraseña?
+                    </button>
+                  )}
                   
                   {authMode === 'register' && authRoleSelection === 'cliente' && (
                     <div className="mt-2.5 p-2.5 rounded-xl border space-y-1.5 text-[11px] bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800">

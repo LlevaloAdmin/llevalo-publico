@@ -33,6 +33,15 @@ export const emisionCorreoRateLimit = rateLimit({
   message: { error: 'Se alcanzó el límite de envíos de correo. Inténtalo más tarde.' }
 });
 
+export const restablecimientoClaveRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: false,
+  message: { error: 'Demasiados intentos. Espera unos minutos e inténtalo nuevamente.' }
+});
+
 export const soporteRateLimit = rateLimit({
   windowMs: 60 * 60 * 1000,
   limit: 5,
