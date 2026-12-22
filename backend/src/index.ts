@@ -7,6 +7,7 @@ import dotenv from 'dotenv';
 import { allowedOrigins, TRUST_PROXY_HOPS } from './config';
 import { verifyAccessToken } from './utils/authToken';
 import { sesionAutenticadaActiva } from './utils/authSessions';
+import { dispatchPromotionalNotifications } from './utils/pushNotifications';
 
 dotenv.config();
 
@@ -68,6 +69,15 @@ io.use(async (socket, next) => {
 });
 
 const PORT = process.env.PORT || 5000;
+const promotionalNotificationTimer = setInterval(() => {
+  void dispatchPromotionalNotifications().catch(error => {
+    console.error('Error enviando notificaciones promocionales programadas:', error);
+  });
+}, 6 * 60 * 60 * 1000);
+promotionalNotificationTimer.unref();
+void dispatchPromotionalNotifications().catch(error => {
+  console.error('Error iniciando las notificaciones promocionales programadas:', error);
+});
 
 // Ruta de prueba para verificar estado
 app.get('/api/ping', (req, res) => {

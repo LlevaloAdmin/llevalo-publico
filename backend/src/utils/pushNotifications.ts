@@ -11,7 +11,7 @@ interface PushTarget {
 }
 
 interface PushEvent {
-  kind: 'driver_order' | 'driver_update' | 'admin_payment_pending' | 'admin_wallet_pending' | 'admin_ad_pending';
+  kind: 'driver_order' | 'driver_update' | 'admin_payment_pending' | 'admin_wallet_pending' | 'admin_ad_pending' | 'promotion';
   orderId?: number;
   walletTopUpId?: number;
   adId?: number;
@@ -38,11 +38,32 @@ export const ensurePushTargetsTable = async (): Promise<void> => {
           actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
       `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS notification_preferences (
+          user_id INTEGER PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+          promotions_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+          promotions_consent_at TIMESTAMPTZ,
+          promotions_withdrawn_at TIMESTAMPTZ,
+          promotions_due_at TIMESTAMPTZ,
+          promotions_claimed_at TIMESTAMPTZ,
+          promotions_last_sent_at TIMESTAMPTZ,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await pool.query(
+        'ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS promotions_consent_at TIMESTAMPTZ'
+      );
+      await pool.query(
+        'ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS promotions_withdrawn_at TIMESTAMPTZ'
+      );
       await pool.query(
         'ALTER TABLE notification_devices ADD COLUMN IF NOT EXISTS disponible BOOLEAN NOT NULL DEFAULT FALSE'
       );
       await pool.query(
         'CREATE INDEX IF NOT EXISTS notification_devices_user_id_idx ON notification_devices(user_id)'
+      );
+      await pool.query(
+        'CREATE INDEX IF NOT EXISTS notification_preferences_due_idx ON notification_preferences(promotions_due_at) WHERE promotions_enabled = TRUE'
       );
     })().catch(error => {
       tablaDispositivosPromise = null;
@@ -93,9 +114,9 @@ const getMessagingClient = (): Messaging | null => {
   return messagingClient;
 };
 
-const sendToTargets = async (targets: PushTarget[], event: PushEvent): Promise<void> => {
+const sendToTargets = async (targets: PushTarget[], event: PushEvent): Promise<string[]> => {
   const messaging = getMessagingClient();
-  if (!messaging || targets.length === 0) return;
+  if (!messaging || targets.length === 0) return [];
 
   const remainingSeconds = event.deadline
     ? Math.max(1, Math.ceil((Date.parse(event.deadline) - Date.now()) / 1000))
@@ -115,6 +136,7 @@ const sendToTargets = async (targets: PushTarget[], event: PushEvent): Promise<v
   if (event.serviceType) messageData.serviceType = event.serviceType;
   if (event.deadline) messageData.deadline = event.deadline;
 
+  const successfulTokens: string[] = [];
   for (let offset = 0; offset < targets.length; offset += 500) {
     const batch = targets.slice(offset, offset + 500);
     const androidTokens = batch.filter(target => target.platform === 'android').map(target => target.token);
@@ -127,6 +149,7 @@ const sendToTargets = async (targets: PushTarget[], event: PushEvent): Promise<v
         ? {
           tokens,
           data: messageData,
+          notification: { title: event.title, body: event.body },
           android: {
             priority: 'high',
             ttl: ttlSeconds * 1000
@@ -141,7 +164,10 @@ const sendToTargets = async (targets: PushTarget[], event: PushEvent): Promise<v
         };
       const result = await messaging.sendEachForMulticast(message);
       result.responses.forEach((response, index) => {
-        if (response.success) return;
+        if (response.success) {
+          successfulTokens.push(tokens[index]);
+          return;
+        }
         const code = response.error?.code ?? 'unknown';
         if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') {
           expiredTokens.push(tokens[index]);
@@ -163,6 +189,107 @@ const sendToTargets = async (targets: PushTarget[], event: PushEvent): Promise<v
       );
     }
   }
+  return successfulTokens;
+};
+
+const promotionalMessages = {
+  cliente: [
+    { title: '¿Tienes algo que enviar?', body: 'Resuelve ese mandado o llega a tu próximo destino con Llévalo.' },
+    { title: 'Haz espacio para tus planes', body: 'Si necesitas un envío o un viaje por Carabobo, aquí estamos para ayudarte.' },
+    { title: 'Tu día puede ser más sencillo', body: 'Cuéntanos qué necesitas mover y revisa las opciones disponibles en Llévalo.' }
+  ],
+  repartidor: [
+    { title: 'Una buena ruta puede empezar aquí', body: 'Cuando tengas tiempo, revisa el radar. Puede haber alguien esperando un servicio.' },
+    { title: 'Tu próximo servicio te espera', body: 'Conéctate cuando te venga bien y descubre solicitudes cerca de ti.' },
+    { title: 'Cada entrega cuenta', body: 'Hay personas que necesitan una mano. Entra a Llévalo cuando estés listo.' }
+  ]
+};
+
+const horaLocalCaracas = (): number => Number(new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Caracas',
+  hour: '2-digit',
+  hourCycle: 'h23'
+}).format(new Date()));
+
+export const dispatchPromotionalNotifications = async (): Promise<void> => {
+  await ensurePushTargetsTable();
+  if (!getMessagingClient()) return;
+  const hora = horaLocalCaracas();
+  if (hora < 9 || hora >= 21) return;
+
+  const claimed = await pool.query(
+    `WITH due AS (
+       SELECT user_id
+       FROM notification_preferences
+       WHERE promotions_enabled = TRUE
+         AND promotions_due_at <= CURRENT_TIMESTAMP
+         AND (promotions_claimed_at IS NULL
+           OR promotions_claimed_at < CURRENT_TIMESTAMP - INTERVAL '30 minutes')
+       ORDER BY promotions_due_at
+       LIMIT 100
+       FOR UPDATE SKIP LOCKED
+     )
+     UPDATE notification_preferences preference
+     SET promotions_claimed_at = CURRENT_TIMESTAMP,
+         updated_at = CURRENT_TIMESTAMP
+     FROM due
+     WHERE preference.user_id = due.user_id
+     RETURNING preference.user_id`
+  );
+  const userIds = claimed.rows.map(row => Number(row.user_id));
+  if (userIds.length === 0) return;
+
+  const deviceResult = await pool.query(
+    `SELECT preference.user_id, user_account.rol, device.token, device.platform
+     FROM notification_preferences preference
+     JOIN usuarios user_account ON user_account.id = preference.user_id
+     JOIN notification_devices device ON device.user_id = preference.user_id
+     WHERE preference.user_id = ANY($1::integer[])
+       AND preference.promotions_enabled = TRUE
+       AND user_account.rol IN ('cliente', 'repartidor')
+       AND user_account.es_admin = FALSE`,
+    [userIds]
+  );
+  const devices = deviceResult.rows as Array<{
+    user_id: number;
+    rol: 'cliente' | 'repartidor';
+    token: string;
+    platform: PushPlatform;
+  }>;
+  const notifiedUserIds = new Set<number>();
+  const userIdsWithDevices = new Set(devices.map(device => Number(device.user_id)));
+
+  for (const role of ['cliente', 'repartidor'] as const) {
+    const targets = devices.filter(device => device.rol === role);
+    if (targets.length === 0) continue;
+    const message = promotionalMessages[role][Math.floor(Math.random() * promotionalMessages[role].length)];
+    const sentTokens = await sendToTargets(targets, {
+      kind: 'promotion',
+      title: message.title,
+      body: message.body
+    });
+    const sent = new Set(sentTokens);
+    targets.forEach(target => {
+      if (sent.has(target.token)) notifiedUserIds.add(Number(target.user_id));
+    });
+  }
+
+  await pool.query(
+    `UPDATE notification_preferences
+     SET promotions_last_sent_at = CASE
+           WHEN user_id = ANY($1::integer[]) THEN CURRENT_TIMESTAMP
+           ELSE promotions_last_sent_at
+         END,
+         promotions_due_at = CASE
+           WHEN user_id = ANY($1::integer[]) THEN CURRENT_TIMESTAMP + (7 + random() * 2) * INTERVAL '1 day'
+           WHEN user_id = ANY($3::integer[]) THEN CURRENT_TIMESTAMP + INTERVAL '6 hours'
+           ELSE CURRENT_TIMESTAMP + (7 + random() * 2) * INTERVAL '1 day'
+         END,
+         promotions_claimed_at = NULL,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE user_id = ANY($2::integer[])`,
+    [Array.from(notifiedUserIds), userIds, userIds.filter(userId => userIdsWithDevices.has(userId))]
+  );
 };
 
 export const notifyDriversOfNewOrder = async (pedido: {

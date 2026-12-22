@@ -24,6 +24,7 @@ import {
   hashCodigoVerificacion,
   hashTokenSeguro
 } from '../utils/secureTokens';
+import { hasCurrentLegalConsent, LEGAL_DOCUMENTS_VERSION } from '../utils/legalConsent';
 
 const router = Router();
 
@@ -100,6 +101,8 @@ export const ensureProfileColumns = () => {
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS correo_verificado BOOLEAN NOT NULL DEFAULT TRUE;
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telefono_verificado BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS correo_verificacion_creado_en TIMESTAMPTZ;
+      ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS documentos_legales_version VARCHAR(40);
+      ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS documentos_legales_aceptados_en TIMESTAMPTZ;
     `).then(() => undefined).catch((error) => {
       profileColumnsReady = null;
       console.error('Error preparando los datos de perfil:', error);
@@ -164,6 +167,8 @@ const ensureOnboardingTables = async () => {
       ALTER TABLE postulaciones_repartidor
         ADD COLUMN IF NOT EXISTS tipo_vehiculo VARCHAR(10) NOT NULL DEFAULT 'moto'
         CHECK (tipo_vehiculo IN ('moto', 'carro'));
+      ALTER TABLE postulaciones_repartidor ADD COLUMN IF NOT EXISTS documentos_legales_version VARCHAR(40);
+      ALTER TABLE postulaciones_repartidor ADD COLUMN IF NOT EXISTS documentos_legales_aceptados_en TIMESTAMPTZ;
       CREATE INDEX IF NOT EXISTS postulaciones_repartidor_email_idx
         ON postulaciones_repartidor (lower(email));
       CREATE INDEX IF NOT EXISTS postulaciones_repartidor_estado_idx
@@ -370,6 +375,9 @@ const validarDominioCorreo = async (email: string): Promise<boolean> => {
 
 router.post('/register', emisionCorreoRateLimit, async (req: Request, res: Response): Promise<any> => {
   const { nombre, email, telefono, cedula, password } = req.body ?? {};
+  if (!hasCurrentLegalConsent(req.body)) {
+    return res.status(400).json({ error: 'Debes leer y aceptar los Términos y Condiciones y la Política de Privacidad vigentes.' });
+  }
   if (typeof nombre !== 'string' || !nombre.trim() || nombre.trim().length > 120
     || !correoValido(email) || !validarTelefonoRegistro(telefono)
     || !validarCedulaRegistro(cedula) || !contrasenaValida(password)
@@ -404,10 +412,11 @@ router.post('/register', emisionCorreoRateLimit, async (req: Request, res: Respo
 
     const inserted = await client.query(
       `INSERT INTO usuarios
-       (nombre, email, telefono, password_hash, rol, cedula, correo_verificado, telefono_verificado, correo_verificacion_creado_en, cuenta_creada_en)
-       VALUES ($1, $2, $3, $4, 'cliente', $5, FALSE, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+       (nombre, email, telefono, password_hash, rol, cedula, correo_verificado, telefono_verificado,
+        correo_verificacion_creado_en, cuenta_creada_en, documentos_legales_version, documentos_legales_aceptados_en)
+       VALUES ($1, $2, $3, $4, 'cliente', $5, FALSE, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, $6, CURRENT_TIMESTAMP)
        RETURNING id`,
-      [nombre.trim(), emailNormalizado, telefono.trim(), passwordHash, cedulaNormalizada]
+      [nombre.trim(), emailNormalizado, telefono.trim(), passwordHash, cedulaNormalizada, LEGAL_DOCUMENTS_VERSION]
     );
     userId = Number(inserted.rows[0].id);
     const codigoCorreo = crearCodigoVerificacion();
@@ -449,6 +458,9 @@ router.post('/register', emisionCorreoRateLimit, async (req: Request, res: Respo
 
 router.post('/driver-applications', emisionCorreoRateLimit, async (req: Request, res: Response): Promise<any> => {
   const { nombre, email, telefono, cedula, vehiculo, placa } = req.body ?? {};
+  if (!hasCurrentLegalConsent(req.body)) {
+    return res.status(400).json({ error: 'Debes leer y aceptar los Términos y Condiciones y la Política de Privacidad vigentes.' });
+  }
   const tipoVehiculo = req.body?.tipo_vehiculo === 'carro' ? 'carro' : req.body?.tipo_vehiculo === 'moto' || req.body?.tipo_vehiculo === undefined
     ? 'moto'
     : null;
@@ -482,9 +494,10 @@ router.post('/driver-applications', emisionCorreoRateLimit, async (req: Request,
     }
 
     const inserted = await client.query(
-      `INSERT INTO postulaciones_repartidor (nombre, email, telefono, cedula, vehiculo, tipo_vehiculo, placa)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [nombre.trim(), emailNormalizado, telefono.trim(), cedulaNormalizada, vehiculo.trim(), tipoVehiculo, placa.trim().toUpperCase()]
+      `INSERT INTO postulaciones_repartidor
+       (nombre, email, telefono, cedula, vehiculo, tipo_vehiculo, placa, documentos_legales_version, documentos_legales_aceptados_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP) RETURNING id`,
+      [nombre.trim(), emailNormalizado, telefono.trim(), cedulaNormalizada, vehiculo.trim(), tipoVehiculo, placa.trim().toUpperCase(), LEGAL_DOCUMENTS_VERSION]
     );
     applicationId = Number(inserted.rows[0].id);
     const codigoCorreo = crearCodigoVerificacion();
@@ -749,6 +762,9 @@ router.post('/verify-email', registroRateLimit, async (req: Request, res: Respon
 
 router.post('/driver-applications/activate', registroRateLimit, async (req: Request, res: Response): Promise<any> => {
   const { token, password } = req.body ?? {};
+  if (!hasCurrentLegalConsent(req.body)) {
+    return res.status(400).json({ error: 'Debes aceptar los Términos y Condiciones y la Política de Privacidad vigentes para activar la cuenta.' });
+  }
   if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token) || !contrasenaValida(password)) {
     return res.status(400).json({ error: 'El enlace o la contraseña no es válido. Usa al menos 8 caracteres con mayúscula, minúscula, número y símbolo.' });
   }
@@ -791,11 +807,12 @@ router.post('/driver-applications/activate', registroRateLimit, async (req: Requ
     }
     const inserted = await client.query(
       `INSERT INTO usuarios
-       (nombre, email, telefono, password_hash, rol, cedula, vehiculo, tipo_vehiculo, placa, correo_verificado, telefono_verificado)
-       VALUES ($1, $2, $3, $4, 'repartidor', $5, $6, $7, $8, TRUE, $9)
+       (nombre, email, telefono, password_hash, rol, cedula, vehiculo, tipo_vehiculo, placa,
+        correo_verificado, telefono_verificado, documentos_legales_version, documentos_legales_aceptados_en)
+       VALUES ($1, $2, $3, $4, 'repartidor', $5, $6, $7, $8, TRUE, $9, $10, CURRENT_TIMESTAMP)
        RETURNING id, nombre, email, telefono, rol, cedula, foto, vehiculo, placa, vehiculo_foto,
                  tipo_vehiculo, calificacion, es_admin, correo_verificado, telefono_verificado`,
-      [application.nombre, application.email, application.telefono, passwordHash, application.cedula, application.vehiculo, application.tipo_vehiculo, application.placa, application.telefono_verificado === true]
+      [application.nombre, application.email, application.telefono, passwordHash, application.cedula, application.vehiculo, application.tipo_vehiculo, application.placa, application.telefono_verificado === true, LEGAL_DOCUMENTS_VERSION]
     );
     createdUser = inserted.rows[0] as UsuarioFila;
     await client.query(

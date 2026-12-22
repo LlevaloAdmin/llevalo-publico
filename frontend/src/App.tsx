@@ -17,6 +17,7 @@ import { CompanyAdvertisingPanel } from './CompanyAdvertisingPanel';
 import { BusinessAdminPanel } from './BusinessAdminPanel';
 import { CampaignAdminPanel } from './CampaignAdminPanel';
 import { SupportContact } from './SupportContact';
+import { LegalDocuments, LEGAL_DOCUMENTS_VERSION } from './LegalDocuments';
 import {
   clearAllDriverNotifications,
   clearDriverOrderNotification,
@@ -25,6 +26,7 @@ import {
   requestAppNotificationPermission,
   showDriverOrderNotification,
   showDriverUpdateNotification,
+  showNativePushNotification,
   type DriverOrderNotice,
   type NotificationPermissionState
 } from './driverNotifications';
@@ -659,6 +661,34 @@ const retirarTokenPush = async (token: string): Promise<void> => {
   if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo retirar el dispositivo'));
 };
 
+const obtenerTokenPushAndroid = async (): Promise<string> => new Promise((resolve, reject) => {
+  const listeners: PluginListenerHandle[] = [];
+  let finalizado = false;
+  const timeout = window.setTimeout(() => completar(undefined, new Error('Firebase tardó demasiado en registrar este dispositivo.')), 20_000);
+  const limpiar = () => {
+    window.clearTimeout(timeout);
+    listeners.forEach(listener => void listener.remove());
+  };
+  const completar = (token?: string, error?: Error) => {
+    if (finalizado) return;
+    finalizado = true;
+    limpiar();
+    if (error) reject(error);
+    else if (token) resolve(token);
+    else reject(new Error('Firebase no entregó un token para este dispositivo.'));
+  };
+
+  void (async () => {
+    listeners.push(await PushNotifications.addListener('registration', event => completar(event.value)));
+    listeners.push(await PushNotifications.addListener('registrationError', error => {
+      completar(undefined, new Error(error instanceof Error ? error.message : 'Firebase no pudo registrar este dispositivo.'));
+    }));
+    await PushNotifications.register();
+  })().catch(error => {
+    completar(undefined, error instanceof Error ? error : new Error('No se pudo registrar Firebase Push.'));
+  });
+});
+
 const mensajeErrorApi = async (response: Response, mensajePredeterminado: string): Promise<string> => {
   const payload: unknown = await response.json().catch(() => null);
   if (payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string') {
@@ -813,6 +843,8 @@ export default function App() {
   });
   const [authMode, setAuthMode] = useState<'choice' | 'login' | 'register' | 'pending' | 'action' | 'forgot-password' | 'reset-password'>(accionCorreoInicial ? 'action' : 'choice');
   const [authRoleSelection, setAuthRoleSelection] = useState<'cliente' | 'repartidor'>('cliente');
+  const [terminosAceptados, setTerminosAceptados] = useState(false);
+  const [privacidadAceptada, setPrivacidadAceptada] = useState(false);
   const [errorAuth, setErrorAuth] = useState('');
   const [mensajeAuth, setMensajeAuth] = useState('');
   const [registroPendiente, setRegistroPendiente] = useState<RegistroPendiente | null>(null);
@@ -850,6 +882,8 @@ export default function App() {
   });
   const [permisoAvisosRepartidor, setPermisoAvisosRepartidor] = useState<NotificationPermissionState>('default');
   const [permisoAvisosAdmin, setPermisoAvisosAdmin] = useState<NotificationPermissionState>('default');
+  const [preferenciaPromocional, setPreferenciaPromocional] = useState<{ userId: number; enabled: boolean } | null>(null);
+  const [actualizandoPreferenciasPromocionales, setActualizandoPreferenciasPromocionales] = useState(false);
   const [avisosAdminActivos, setAvisosAdminActivos] = useState(false);
   const [errorAvisosAdmin, setErrorAvisosAdmin] = useState('');
   const [intentoAvisosAdmin, setIntentoAvisosAdmin] = useState(0);
@@ -896,6 +930,18 @@ export default function App() {
   const [enviandoCambioVehiculo, setEnviandoCambioVehiculo] = useState(false);
   const [password, setPassword] = useState('');
   const [mostrarPassword, setMostrarPassword] = useState(false);
+  const documentosLegalesAceptados = terminosAceptados && privacidadAceptada;
+  const promocionesPushActivas = preferenciaPromocional?.userId === usuario?.id
+    && preferenciaPromocional?.enabled === true;
+  const usuarioIdPreferenciaPromocional = usuario?.id;
+  const rolPreferenciaPromocional = usuario?.rol;
+  const adminPreferenciaPromocional = usuario?.es_admin;
+  const cargandoPreferenciasPromocionales = Boolean(
+    usuario
+    && !usuario.es_admin
+    && (usuario.rol === 'cliente' || usuario.rol === 'repartidor')
+    && preferenciaPromocional?.userId !== usuario.id
+  );
 
   const [errorPlaca, setErrorPlaca] = useState('');
 
@@ -949,6 +995,78 @@ export default function App() {
       });
     return () => { vigente = false; };
   }, [usuario?.id, usuario?.rol, activeTab]);
+
+  useEffect(() => {
+    const userId = usuarioIdPreferenciaPromocional;
+    if (!userId || adminPreferenciaPromocional
+      || (rolPreferenciaPromocional !== 'cliente' && rolPreferenciaPromocional !== 'repartidor')) return;
+
+    let vigente = true;
+    void authenticatedFetch(`${API_URL}/api/notifications/preferences`)
+      .then(async response => {
+        if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo consultar la preferencia de promociones.'));
+        const data: { promociones_activas?: unknown } = await response.json();
+        if (!vigente) return;
+        if (typeof data.promociones_activas !== 'boolean') {
+          throw new Error('La respuesta de preferencias de notificaciones no es válida.');
+        }
+        setPreferenciaPromocional({ userId, enabled: data.promociones_activas });
+      })
+      .catch(error => {
+        if (!vigente) return;
+        console.error('No se pudo cargar la preferencia de promociones:', error);
+        setPreferenciaPromocional({ userId, enabled: false });
+        setErrorPerfil(error instanceof Error ? error.message : 'No se pudo cargar la preferencia de promociones.');
+      });
+
+    return () => { vigente = false; };
+  }, [usuarioIdPreferenciaPromocional, rolPreferenciaPromocional, adminPreferenciaPromocional]);
+
+  const cambiarPreferenciaPromocional = async () => {
+    if (!usuario || usuario.es_admin || actualizandoPreferenciasPromocionales) return;
+    const activar = !promocionesPushActivas;
+    setActualizandoPreferenciasPromocionales(true);
+    setErrorPerfil('');
+    try {
+      if (activar) {
+        const permission = await requestAppNotificationPermission();
+        if (permission !== 'granted') {
+          throw new Error(permission === 'unsupported'
+            ? 'Este dispositivo no admite notificaciones push.'
+            : permission === 'denied'
+              ? 'Habilita las notificaciones de Llévalo en los ajustes del dispositivo o navegador.'
+              : 'No se concedió el permiso de notificaciones.');
+        }
+        const platform = Capacitor.isNativePlatform() ? 'android' : 'web';
+        const token = platform === 'android' ? await obtenerTokenPushAndroid() : await registerWebPushToken();
+        await guardarTokenPush(
+          token,
+          platform,
+          usuario.rol === 'repartidor' && disponiblePushRepartidor
+        );
+        localStorage.setItem(`llevalo_push_token_${usuario.id}`, token);
+      }
+
+      const response = await authenticatedFetch(`${API_URL}/api/notifications/preferences`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ promociones_activas: activar })
+      });
+      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo actualizar la preferencia de promociones.'));
+      setPreferenciaPromocional({ userId: usuario.id, enabled: activar });
+
+      if (!activar && usuario.rol === 'cliente') {
+        const token = localStorage.getItem(`llevalo_push_token_${usuario.id}`);
+        if (token) await retirarTokenPush(token);
+        localStorage.removeItem(`llevalo_push_token_${usuario.id}`);
+      }
+    } catch (error) {
+      console.error('No se pudo actualizar la preferencia de promociones:', error);
+      setErrorPerfil(error instanceof Error ? error.message : 'No se pudo actualizar la preferencia de promociones.');
+    } finally {
+      setActualizandoPreferenciasPromocionales(false);
+    }
+  };
 
   useEffect(() => {
     if (usuario?.rol !== 'repartidor') {
@@ -1057,7 +1175,7 @@ export default function App() {
   const [campanasDisponibles, setCampanasDisponibles] = useState<CampanaDisponible[]>([]);
   const [campanaSeleccionada, setCampanaSeleccionada] = useState<number | null>(null);
   const [seccionAdmin, setSeccionAdmin] = useState<SeccionAdmin>('actividad');
-  const [seccionPerfil, setSeccionPerfil] = useState<'cuenta' | 'vehiculo' | 'reputacion' | 'ayuda'>('cuenta');
+  const [seccionPerfil, setSeccionPerfil] = useState<'cuenta' | 'vehiculo' | 'reputacion' | 'ayuda' | 'legal'>('cuenta');
   const [modoBusquedaAdmin, setModoBusquedaAdmin] = useState<ModoBusquedaAdmin>('codigo');
   const [busquedaAdmin, setBusquedaAdmin] = useState('');
   const [fechaBusquedaAdmin, setFechaBusquedaAdmin] = useState('');
@@ -2985,6 +3103,29 @@ export default function App() {
             Number.isSafeInteger(orderId) && orderId > 0 ? orderId : null
           );
         }));
+        guardar(await PushNotifications.addListener('pushNotificationReceived', event => {
+          const data = event.data as Record<string, unknown> | undefined;
+          const orderId = Number(data?.orderId);
+          if (data?.kind === 'driver_order' && Number.isSafeInteger(orderId) && orderId > 0) {
+            const deadline = typeof data.deadline === 'string' ? Date.parse(data.deadline) : NaN;
+            const secondsRemaining = Number.isFinite(deadline)
+              ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+              : 60;
+            void showDriverOrderNotification({
+              id: orderId,
+              serviceType: data.serviceType === 'viajes' ? 'Viaje' : 'Envío',
+              secondsRemaining
+            }).catch(error => console.error('No se pudo mostrar el nuevo trabajo:', error));
+            return;
+          }
+          if (data?.kind === 'driver_update' && Number.isSafeInteger(orderId) && orderId > 0) {
+            void showDriverUpdateNotification(
+              event.title || 'Actualización del servicio',
+              event.body || 'Abre Llévalo para revisar el cambio.',
+              orderId
+            ).catch(error => console.error('No se pudo mostrar la actualización del servicio:', error));
+          }
+        }));
 
         await PushNotifications.register();
       } catch (error) {
@@ -2998,6 +3139,32 @@ export default function App() {
       listeners.forEach(listener => void listener.remove());
     };
   }, [avisosRepartidorActivos, permisoAvisosRepartidor, usuario?.id, usuario?.rol]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()
+      || !promocionesPushActivas
+      || usuario?.es_admin
+      || (usuario?.rol !== 'cliente' && usuario?.rol !== 'repartidor')) return;
+
+    let descartado = false;
+    let listener: PluginListenerHandle | undefined;
+    void PushNotifications.addListener('pushNotificationReceived', event => {
+      const data = event.data as Record<string, unknown> | undefined;
+      if (data?.kind !== 'promotion') return;
+      void showNativePushNotification(
+        event.title || 'Un mensaje de Llévalo',
+        event.body || 'Abre Llévalo para ver las novedades.',
+        data
+      ).catch(error => console.error('No se pudo mostrar el aviso promocional:', error));
+    }).then(handle => {
+      if (descartado) void handle.remove();
+      else listener = handle;
+    }).catch(error => console.error('No se pudo escuchar el aviso promocional:', error));
+    return () => {
+      descartado = true;
+      void listener?.remove();
+    };
+  }, [promocionesPushActivas, usuario?.es_admin, usuario?.id, usuario?.rol]);
 
   useEffect(() => {
     if (!usuario?.es_admin) return;
@@ -3066,6 +3233,15 @@ export default function App() {
             Number.isSafeInteger(orderId) && orderId > 0 ? orderId : null
           );
         }));
+        guardar(await PushNotifications.addListener('pushNotificationReceived', event => {
+          const data = event.data as Record<string, unknown> | undefined;
+          if (!['admin_payment_pending', 'admin_wallet_pending', 'admin_ad_pending'].includes(String(data?.kind))) return;
+          void showNativePushNotification(
+            event.title || 'Aviso de administración',
+            event.body || 'Abre Llévalo para revisar la actualización.',
+            data || {}
+          ).catch(error => console.error('No se pudo mostrar el aviso administrativo:', error));
+        }));
         await PushNotifications.register();
         return;
       }
@@ -3084,25 +3260,12 @@ export default function App() {
 
   useEffect(() => {
     let descartado = false;
-    let notificacionesSolicitadas = false;
     let ubicacionPendiente = false;
-    const pedirNotificaciones = () => {
-      if (notificacionesSolicitadas) return;
-      notificacionesSolicitadas = true;
-      void requestAppNotificationPermission()
-        .then(permission => {
-          if (!descartado) setPermisoAvisosAdmin(permission);
-        })
-        .catch(error => {
-          if (!descartado) console.error('No se pudo solicitar el permiso de notificaciones:', error);
-        });
-    };
 
     if (!navigator.geolocation) {
       // oxlint-disable-next-line react/set-state-in-effect
       setErrorUbicacion('Este dispositivo o navegador no permite acceder a la ubicación.');
       setUbicacionCargando(false);
-      pedirNotificaciones();
       return () => { descartado = true; };
     }
 
@@ -3119,7 +3282,6 @@ export default function App() {
           setCoordsUsuarioGPS(location);
           setUbicacionCargando(false);
           setErrorUbicacion('');
-          pedirNotificaciones();
         },
         (error) => {
           ubicacionPendiente = false;
@@ -3136,7 +3298,6 @@ export default function App() {
               ? 'Activa la ubicación del dispositivo para continuar.'
               : 'No se pudo obtener tu ubicación. Comprueba el GPS e inténtalo de nuevo.');
           setUbicacionCargando(false);
-          pedirNotificaciones();
         },
         { enableHighAccuracy: true, maximumAge: forzar ? 10_000 : 60_000, timeout: forzar ? 8_000 : 4_000 }
       );
@@ -3513,6 +3674,10 @@ export default function App() {
       setErrorAuth('Completa todos los requisitos de seguridad de la contraseña.');
       return;
     }
+    if (accionCorreo.tipo === 'activar-repartidor' && !documentosLegalesAceptados) {
+      setErrorAuth('Debes leer y aceptar los Términos y Condiciones y la Política de Privacidad.');
+      return;
+    }
 
     try {
       assertApiConfigured();
@@ -3524,7 +3689,13 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(accionCorreo.tipo === 'verificar'
           ? { token: accionCorreo.token }
-          : { token: accionCorreo.token, password })
+          : {
+              token: accionCorreo.token,
+              password,
+              acepta_terminos: true,
+              acepta_privacidad: true,
+              version_legal: LEGAL_DOCUMENTS_VERSION
+            })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'No se pudo completar esta acción.');
@@ -3653,6 +3824,10 @@ export default function App() {
       setErrorAuth('Completa todos los requisitos de seguridad de la contraseña.');
       return;
     }
+    if (esRegistro && !documentosLegalesAceptados) {
+      setErrorAuth('Debes leer y aceptar los Términos y Condiciones y la Política de Privacidad.');
+      return;
+    }
     if (esRegistro && !/^0\d{10}$/.test(telefono.trim())) {
       setErrorAuth('Ingresa un teléfono venezolano de 11 dígitos, comenzando con 0.');
       return;
@@ -3680,9 +3855,22 @@ export default function App() {
             cedula: `${tipoCedula}-${cedulaNumero.trim()}`,
             vehiculo: modeloVehiculoRegistro.trim(),
             tipo_vehiculo: tipoVehiculoRegistro,
-            placa: placaVehiculo.trim().toUpperCase()
+            placa: placaVehiculo.trim().toUpperCase(),
+            acepta_terminos: true,
+            acepta_privacidad: true,
+            version_legal: LEGAL_DOCUMENTS_VERSION
           }
-        : { nombre, email, telefono, cedula: `${tipoCedula}-${cedulaNumero.trim()}`, password, rol: 'cliente' };
+        : {
+            nombre,
+            email,
+            telefono,
+            cedula: `${tipoCedula}-${cedulaNumero.trim()}`,
+            password,
+            rol: 'cliente',
+            acepta_terminos: true,
+            acepta_privacidad: true,
+            version_legal: LEGAL_DOCUMENTS_VERSION
+          };
     const endpoint = !esRegistro
       ? '/api/auth/login'
       : esPostulacion
@@ -5300,7 +5488,26 @@ export default function App() {
                         <input type="password" required minLength={8} maxLength={128} value={confirmarPassword} onChange={event => setConfirmarPassword(event.target.value)} className={`mt-1 w-full rounded-xl border px-4 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`} />
                       </label>
                       <p className="text-[11px] text-slate-500">Usa al menos 8 caracteres, mayúscula, minúscula, número y símbolo.</p>
-                      <button type="submit" disabled={!passwordCompleta || password !== confirmarPassword} className={`w-full rounded-xl px-4 py-3 text-sm font-bold text-white ${passwordCompleta && password === confirmarPassword ? 'bg-[#FF5722] hover:bg-[#F4511E]' : 'cursor-not-allowed bg-slate-400'}`}>
+                      <LegalDocuments darkMode={darkMode} />
+                      <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs leading-relaxed ${darkMode ? 'border-slate-700 bg-slate-950 text-slate-300' : 'border-orange-200 bg-orange-50/70 text-slate-700'}`}>
+                        <input
+                          type="checkbox"
+                          checked={terminosAceptados}
+                          onChange={event => setTerminosAceptados(event.target.checked)}
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[#FF5722]"
+                        />
+                        <span>Acepto los Términos y Condiciones de Llévalo.</span>
+                      </label>
+                      <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs leading-relaxed ${darkMode ? 'border-slate-700 bg-slate-950 text-slate-300' : 'border-orange-200 bg-orange-50/70 text-slate-700'}`}>
+                        <input
+                          type="checkbox"
+                          checked={privacidadAceptada}
+                          onChange={event => setPrivacidadAceptada(event.target.checked)}
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[#FF5722]"
+                        />
+                        <span>He leído y acepto la Política de Privacidad de Llévalo.</span>
+                      </label>
+                      <button type="submit" disabled={!passwordCompleta || password !== confirmarPassword || !documentosLegalesAceptados} className={`w-full rounded-xl px-4 py-3 text-sm font-bold text-white ${passwordCompleta && password === confirmarPassword && documentosLegalesAceptados ? 'bg-[#FF5722] hover:bg-[#F4511E]' : 'cursor-not-allowed bg-slate-400'}`}>
                         Crear cuenta y entrar
                       </button>
                     </form>
@@ -5443,7 +5650,31 @@ export default function App() {
                   )}
                 </div>}
 
-                <button type="submit" disabled={authMode === 'register' && authRoleSelection === 'cliente' && !passwordCompleta} className={`w-full font-bold py-3 rounded-2xl transition shadow-md cursor-pointer mt-2 ${authMode === 'register' && authRoleSelection === 'cliente' && !passwordCompleta ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-[#FF5722] hover:bg-[#F4511E] text-white'}`}>
+                {authMode === 'register' && (
+                  <div className="space-y-3">
+                    <LegalDocuments darkMode={darkMode} />
+                    <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs leading-relaxed ${darkMode ? 'border-slate-700 bg-slate-950 text-slate-300' : 'border-orange-200 bg-orange-50/70 text-slate-700'}`}>
+                      <input
+                        type="checkbox"
+                        checked={terminosAceptados}
+                        onChange={event => setTerminosAceptados(event.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[#FF5722]"
+                      />
+                      <span>Acepto los Términos y Condiciones de Llévalo.</span>
+                    </label>
+                    <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs leading-relaxed ${darkMode ? 'border-slate-700 bg-slate-950 text-slate-300' : 'border-orange-200 bg-orange-50/70 text-slate-700'}`}>
+                      <input
+                        type="checkbox"
+                        checked={privacidadAceptada}
+                        onChange={event => setPrivacidadAceptada(event.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[#FF5722]"
+                      />
+                      <span>He leído y acepto la Política de Privacidad de Llévalo.</span>
+                    </label>
+                  </div>
+                )}
+
+                <button type="submit" disabled={authMode === 'register' && (!documentosLegalesAceptados || (authRoleSelection === 'cliente' && !passwordCompleta))} className={`w-full font-bold py-3 rounded-2xl transition shadow-md cursor-pointer mt-2 ${authMode === 'register' && (!documentosLegalesAceptados || (authRoleSelection === 'cliente' && !passwordCompleta)) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-[#FF5722] hover:bg-[#F4511E] text-white'}`}>
                   {authMode === 'login' ? 'Iniciar Sesión' : authRoleSelection === 'repartidor' ? 'Enviar postulación' : 'Crear cuenta'}
                 </button>
               </form>
@@ -6655,12 +6886,13 @@ export default function App() {
                 </div>
               )}
 
-              <nav aria-label="Secciones del perfil" className={`grid grid-cols-2 gap-2 border-b p-4 sm:grid-cols-4 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+              <nav aria-label="Secciones del perfil" className={`grid grid-cols-2 gap-2 border-b p-4 sm:grid-cols-3 lg:grid-cols-5 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
                 {([
                   ['cuenta', 'Cuenta'],
                   ...(usuario.rol === 'repartidor' ? [['vehiculo', 'Vehículo'] as const] : []),
                   ['reputacion', 'Calificaciones'],
-                  ['ayuda', 'Ayuda y seguridad']
+                  ['ayuda', 'Ayuda y seguridad'],
+                  ['legal', 'Documentos legales']
                 ] as const).map(([id, label]) => (
                   <button
                     key={id}
@@ -6803,6 +7035,34 @@ export default function App() {
                       </div>
                       <button type="button" onClick={() => void cambiarAvisosRepartidor()} className="shrink-0 rounded-xl bg-[#FF5722] px-3 py-2 text-[11px] font-bold text-white">
                         {permisoAvisosRepartidor === 'denied' ? 'Reintentar' : 'Reactivar'}
+                      </button>
+                    </div>
+                  )}
+                  {!usuario.es_admin && (
+                    <div className={`flex flex-col gap-4 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-100 bg-slate-50'}`}>
+                      <div className="flex min-w-0 items-start gap-3">
+                        <Bell size={18} className="mt-0.5 shrink-0 text-[#FF5722]" />
+                        <div>
+                          <h3 className={`text-sm font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Avisos ocasionales</h3>
+                          <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                            {promocionesPushActivas
+                              ? 'Recibirás como máximo un aviso promocional cada 7 días. Puedes desactivarlo cuando quieras.'
+                              : 'Opcional: recibe ideas y novedades de Llévalo, como máximo una vez cada 7 días. No afecta los avisos de pedidos.'}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-pressed={promocionesPushActivas}
+                        onClick={() => void cambiarPreferenciaPromocional()}
+                        disabled={cargandoPreferenciasPromocionales || actualizandoPreferenciasPromocionales}
+                        className={`shrink-0 rounded-xl px-4 py-2.5 text-xs font-bold transition disabled:cursor-wait disabled:opacity-60 ${promocionesPushActivas ? darkMode ? 'border border-slate-700 text-slate-200 hover:bg-slate-800' : 'border border-slate-200 text-slate-700 hover:bg-white' : 'bg-[#FF5722] text-white hover:bg-[#F4511E]'}`}
+                      >
+                        {cargandoPreferenciasPromocionales
+                          ? 'Cargando…'
+                          : actualizandoPreferenciasPromocionales
+                            ? 'Guardando…'
+                            : promocionesPushActivas ? 'Desactivar' : 'Activar avisos'}
                       </button>
                     </div>
                   )}
@@ -6952,6 +7212,7 @@ export default function App() {
                     )}
                   </form>
                 )}
+                {seccionPerfil === 'legal' && <LegalDocuments darkMode={darkMode} />}
               </div>
               {seccionPerfil === 'ayuda' && (
               <div className={`border-t p-5 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>

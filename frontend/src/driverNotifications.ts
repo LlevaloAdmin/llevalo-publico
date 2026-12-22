@@ -37,11 +37,13 @@ export interface DriverOrderNotice {
 
 const channelId = 'driver-requests';
 const actionTypeId = 'driver-request';
+const updateChannelId = 'llevalo-updates';
+let updateChannelReady: Promise<void> | null = null;
 
 const getNotificationId = (orderId: number) => 1_000_000 + orderId;
 
 const progressLine = (secondsRemaining: number) => {
-  const progress = Math.max(0, Math.min(1, secondsRemaining / 60));
+  const progress = Math.max(0, Math.min(1, secondsRemaining / 120));
   const filled = Math.ceil(progress * 12);
   return `${'█'.repeat(filled)}${'░'.repeat(12 - filled)}`;
 };
@@ -109,7 +111,7 @@ export const showDriverOrderNotification = async (
   order: DriverOrderNotice,
   update = false
 ): Promise<void> => {
-  const seconds = Math.max(0, Math.min(60, order.secondsRemaining));
+  const seconds = Math.max(0, Math.min(120, order.secondsRemaining));
   const body = `${order.serviceType} disponible · ${seconds}s\n${progressLine(seconds)}`;
   const notificationId = getNotificationId(order.id);
 
@@ -174,6 +176,36 @@ export const showDriverUpdateNotification = async (
     badge: '/logo.png',
     tag: `driver-update-${orderId}`,
     data: { orderId, kind: 'driver-update' }
+  });
+};
+
+export const showNativePushNotification = async (
+  title: string,
+  body: string,
+  data: Record<string, unknown> = {}
+): Promise<void> => {
+  if (!Capacitor.isNativePlatform()) return;
+  if (!updateChannelReady) {
+    updateChannelReady = LocalNotifications.createChannel({
+      id: updateChannelId,
+      name: 'Avisos de Llévalo',
+      description: 'Actualizaciones y avisos promocionales opcionales',
+      importance: 3,
+      vibration: true
+    }).then(() => undefined).catch(error => {
+      updateChannelReady = null;
+      throw error;
+    });
+  }
+  await updateChannelReady;
+  await LocalNotifications.schedule({
+    notifications: [{
+      id: Math.floor(Date.now() % 2_000_000_000),
+      title,
+      body,
+      channelId: updateChannelId,
+      extra: data
+    }]
   });
 };
 
