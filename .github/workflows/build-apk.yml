@@ -1,8 +1,11 @@
-name: Generar APK y Subir a Drive
+name: Generar APK y Publicar en GitHub Releases
 
 on:
   push:
     branches: [ main ]
+
+permissions:
+  contents: write
 
 concurrency:
   group: build-apk-${{ github.ref }}
@@ -80,128 +83,23 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Configurar Python para subida a Drive
-        uses: actions/setup-python@v5
-        with:
-            python-version: '3.10'
-
-      - name: Instalar librerías de Google Drive
-        run: pip install google-api-python-client google-auth-oauthlib
-
-      - name: Subir APK automáticamente a Google Drive con autonumeración
-        env:
-          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
-          GOOGLE_DRIVE_FOLDER_ID: ${{ secrets.GOOGLE_DRIVE_FOLDER_ID }}
+      - name: Publicar APK en GitHub Releases
         run: |
-          python - <<'EOF'
-          import os
-          import re
-          from google.oauth2.credentials import Credentials
-          from googleapiclient.discovery import build
-          from googleapiclient.http import MediaFileUpload
-
-          client_id = os.environ["GOOGLE_CLIENT_ID"].strip()
-          client_secret = os.environ["GOOGLE_CLIENT_SECRET"].strip()
-          refresh_token = os.environ["GOOGLE_REFRESH_TOKEN"].strip()
-          folder_id = os.environ["GOOGLE_DRIVE_FOLDER_ID"].strip()
-
-          creds = Credentials(
-              None,
-              refresh_token=refresh_token,
-              client_id=client_id,
-              client_secret=client_secret,
-              token_uri="https://oauth2.googleapis.com/token"
-          )
-
-          service = build('drive', 'v3', credentials=creds)
-
-          query = f"'{folder_id}' in parents and trashed = false"
-          results = service.files().list(q=query, spaces='drive', fields="files(id, name)").execute()
-          files = results.get('files', [])
-
-          max_num = 0
-          for file in files:
-              match = re.search(r'llevalo-beta-(\d+)', file['name'])
-              if match:
-                  num = int(match.group(1))
-                  if num > max_num:
-                      max_num = num
-
-          next_num = max_num + 1
-          new_file_name = f"llevalo-beta-{next_num}.apk"
-
-          apk_path = 'frontend/android/app/build/outputs/apk/debug/app-debug.apk'
-
-          file_metadata = {
-              'name': new_file_name,
-              'parents': [folder_id]
-          }
-          
-          media = MediaFileUpload(apk_path, mimetype='application/vnd.android.package-archive', resumable=True)
-          
-          uploaded_file = service.files().create(
-              body=file_metadata, 
-              media_body=media, 
-              fields='id'
-          ).execute()
-          
-          print(f"¡ÉXITO! APK archivado en Google Drive como: {new_file_name} (ID: {uploaded_file.get('id')})")
-
-          latest_file_name = 'llevalo-beta.apk'
-          latest_query = f"'{folder_id}' in parents and name = '{latest_file_name}' and trashed = false"
-          latest_results = service.files().list(
-              q=latest_query,
-              spaces='drive',
-              pageSize=2,
-              fields='files(id, name)'
-          ).execute()
-          latest_files = latest_results.get('files', [])
-
-          if len(latest_files) > 1:
-              raise RuntimeError(f"Hay más de un archivo llamado {latest_file_name} en la carpeta de betas.")
-
-          latest_media = MediaFileUpload(
-              apk_path,
-              mimetype='application/vnd.android.package-archive',
-              resumable=True
-          )
-
-          if latest_files:
-              latest_file_id = latest_files[0]['id']
-              service.files().update(
-                  fileId=latest_file_id,
-                  media_body=latest_media,
-                  fields='id'
-              ).execute()
-          else:
-              latest_file = service.files().create(
-                  body={'name': latest_file_name, 'parents': [folder_id]},
-                  media_body=latest_media,
-                  fields='id'
-              ).execute()
-              latest_file_id = latest_file['id']
-
-          permissions = service.permissions().list(
-              fileId=latest_file_id,
-              fields='permissions(type, role)'
-          ).execute().get('permissions', [])
-
-          if not any(
-              permission.get('type') == 'anyone' and permission.get('role') == 'reader'
-              for permission in permissions
-          ):
-              service.permissions().create(
-                  fileId=latest_file_id,
-                  body={'type': 'anyone', 'role': 'reader', 'allowFileDiscovery': False}
-              ).execute()
-
-          download_url = f"https://drive.google.com/uc?export=download&id={latest_file_id}"
-          print(f"ENLACE PERMANENTE DE DESCARGA: {download_url}")
-
-          summary_path = os.environ.get('GITHUB_STEP_SUMMARY')
-          if summary_path:
-              with open(summary_path, 'a', encoding='utf-8') as summary:
-                  summary.write(f"## APK beta actualizada\n\n[Descargar Llévalo]({download_url})\n")
-          EOF
+          apk_name="llevalo-beta-${GITHUB_RUN_NUMBER}.apk"
+          apk_path="frontend/android/app/build/outputs/apk/debug/app-debug.apk"
+          release_tag="llevalo-beta-${GITHUB_RUN_NUMBER}"
+          cp "$apk_path" "$apk_name"
+          if gh release view "$release_tag" >/dev/null 2>&1; then
+            gh release upload "$release_tag" "$apk_name" --clobber
+          else
+            gh release create "$release_tag" "$apk_name" \
+              --title "Llévalo beta ${GITHUB_RUN_NUMBER}" \
+              --notes "APK beta compilada desde el commit ${GITHUB_SHA}." \
+              --target "$GITHUB_SHA" \
+              --prerelease
+          fi
+          echo "## APK beta publicada" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "[Descargar APK](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${release_tag})" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -125,12 +125,6 @@ export function LegalDocuments({ darkMode }: { darkMode: boolean }) {
 
   return (
     <section className="space-y-3" aria-label="Documentos legales de Llévalo">
-      <div className={`rounded-2xl border p-4 ${darkMode ? 'border-amber-900/70 bg-amber-950/25 text-amber-100' : 'border-amber-200 bg-amber-50 text-amber-950'}`}>
-        <p className="text-xs font-black">Borrador pendiente de revisión legal</p>
-        <p className="mt-1 text-[11px] leading-relaxed">
-          Faltan confirmar el responsable, el contacto de privacidad y la jurisdicción. Completa esos datos y valida este contenido antes de publicarlo como versión definitiva.
-        </p>
-      </div>
       {documents.map(({ title, icon: Icon, sections }) => (
         <details key={title} className={`group overflow-hidden rounded-2xl border ${panelClasses}`}>
           <summary className="flex cursor-pointer list-none items-center gap-3 p-4 text-sm font-bold">

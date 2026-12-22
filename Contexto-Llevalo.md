@@ -79,10 +79,9 @@ Cada push a `main` activa GitHub Actions:
 2. Genera iconos y recursos de Capacitor.
 3. Sincroniza Android.
 4. Compila el APK debug con Java 21.
-5. Sube el APK a Google Drive con nombres autonumerados `llevalo-beta-N.apk`.
+5. Publica el APK como un GitHub Release prerelease con nombres autonumerados `llevalo-beta-N.apk`.
 
-La carpeta de destino es administrada mediante el secreto `GOOGLE_DRIVE_FOLDER_ID`.
-La autenticación se realiza mediante secretos OAuth almacenados en GitHub Actions.
+El release se crea con `GITHUB_TOKEN` y requiere el permiso `contents: write` del workflow. También se conserva un artefacto de GitHub Actions durante 14 días.
 El código de versión Android se incrementa con el número de ejecución de GitHub Actions. El workflow restaura la firma debug desde el secreto persistente `ANDROID_DEBUG_KEYSTORE_BASE64`; mientras ese secreto no esté configurado, la acción falla explícitamente y no publica APKs incompatibles. Para crear una clave beta una sola vez en PowerShell:
 
 ```powershell
@@ -98,10 +97,6 @@ Crear en el repositorio de GitHub el secreto `ANDROID_DEBUG_KEYSTORE_BASE64` y p
 No guardar credenciales reales en archivos del repositorio.
 Configurar las variables de entorno en el servicio correspondiente:
 
-- `GOOGLE_CLIENT_ID`
-- `GOOGLE_CLIENT_SECRET`
-- `GOOGLE_REFRESH_TOKEN`
-- `GOOGLE_DRIVE_FOLDER_ID`
 - `ANDROID_DEBUG_KEYSTORE_BASE64` (APK beta, firma persistente)
 - `JWT_SECRET` (backend, mínimo 32 caracteres aleatorios)
 - `CORS_ORIGINS` (backend, lista de orígenes permitidos separados por comas)
@@ -112,7 +107,7 @@ Configurar las variables de entorno en el servicio correspondiente:
 - `VITE_API_URL` (frontend, URL HTTPS pública del backend)
 - `VITE_GOOGLE_MAPS_API_KEY` (frontend, mapas, Places, Geocoding y Routes)
 
-Los secretos de Google Drive y `ANDROID_DEBUG_KEYSTORE_BASE64` pertenecen a GitHub Actions. `JWT_SECRET`, `CORS_ORIGINS`, `GMAIL_RELAY_URL`, `GMAIL_RELAY_SECRET`, `FRONTEND_URL` y, si el backend está detrás de un proxy inverso, `TRUST_PROXY_HOPS` se configuran en el backend; `VITE_API_URL` y `VITE_GOOGLE_MAPS_API_KEY`, en el entorno de compilación del frontend. La clave de Maps es visible en el navegador: limitarla por dominios y APIs en Google Cloud, no reutilizarla como secreto de servidor ni guardarla en Git. El backend no inicia si `JWT_SECRET` falta o tiene menos de 32 bytes.
+`ANDROID_DEBUG_KEYSTORE_BASE64` pertenece a GitHub Actions. `JWT_SECRET`, `CORS_ORIGINS`, `GMAIL_RELAY_URL`, `GMAIL_RELAY_SECRET`, `FRONTEND_URL` y, si el backend está detrás de un proxy inverso, `TRUST_PROXY_HOPS` se configuran en el backend; `VITE_API_URL` y `VITE_GOOGLE_MAPS_API_KEY`, en el entorno de compilación del frontend. La clave de Maps es visible en el navegador: limitarla por dominios y APIs en Google Cloud, no reutilizarla como secreto de servidor ni guardarla en Git. El backend no inicia si `JWT_SECRET` falta o tiene menos de 32 bytes.
 
 ### Envío de correos beta
 

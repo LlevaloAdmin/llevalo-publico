@@ -28,7 +28,6 @@
 ## Seguridad
 
 - Nunca escribas secretos, tokens OAuth, contraseñas o valores sensibles dentro del código o este archivo.
-- La integración de Google Drive usa secrets de GitHub Actions: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` y `GOOGLE_DRIVE_FOLDER_ID`.
 - Si se descubre un secreto en texto plano, indícalo y prepara su sustitución; no lo repitas.
 
 ## Validación
@@ -40,5 +39,4 @@
 
 ## CI/CD
 
-- El workflow `.github/workflows/build-apk.yml` compila en `main`, genera recursos Android y sube el APK a Google Drive con nomenclatura `llevalo-beta-N.apk`.
-- No cambies nombres de secrets ni la carpeta de destino sin confirmar.
+- El workflow `.github/workflows/build-apk.yml` compila en `main`, genera recursos Android y publica cada APK como un GitHub Release prerelease con nomenclatura `llevalo-beta-N.apk`.
