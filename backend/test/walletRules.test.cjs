@@ -4,7 +4,10 @@ const {
   billeteraRepartidorBloqueada,
   minimoRecargaBilleteraUsd
 } = require('../dist/utils/walletRules.js');
-const { registrarComisionEfectivo } = require('../dist/utils/courierWallet.js');
+const {
+  registrarComisionEfectivo,
+  registrarComisionPagoDirecto
+} = require('../dist/utils/courierWallet.js');
 
 test('requires a one-dollar minimum while the courier wallet is not blocked', () => {
   assert.equal(billeteraRepartidorBloqueada(-4.99, 5), false);
@@ -51,4 +54,29 @@ test('does not charge a cash commission twice for the same order', async () => {
 
   assert.equal(balance, -2.75);
   assert.equal(statements.length, 1);
+});
+
+test('records direct mobile-payment commissions separately from cash', async () => {
+  const movements = [];
+  const client = {
+    query: async (sql, params = []) => {
+      const statement = sql.replace(/\s+/g, ' ').trim();
+      if (statement.startsWith('SELECT saldo_resultante_usd')) return { rows: [] };
+      if (statement.startsWith('SELECT saldo_usd')) return { rows: [{ saldo_usd: '3.50' }] };
+      if (statement.startsWith('INSERT INTO movimientos_billetera')) movements.push({ statement, params });
+      return { rows: [] };
+    }
+  };
+
+  const balance = await registrarComisionPagoDirecto(client, 12, 405, 2.25, 'pago_movil_repartidor');
+
+  assert.equal(balance, 1.25);
+  assert.match(movements[0].statement, /'comision_pago_movil_directo'/);
+  assert.deepEqual(movements[0].params, [
+    12,
+    -2.25,
+    1.25,
+    405,
+    'Comisión del pedido 405 pagado directamente al repartidor'
+  ]);
 });

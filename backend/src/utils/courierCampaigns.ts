@@ -79,7 +79,7 @@ export const asegurarTablasCampanasRepartidor = async (): Promise<void> => {
           DROP CONSTRAINT IF EXISTS movimientos_billetera_tipo_check;
         ALTER TABLE movimientos_billetera
           ADD CONSTRAINT movimientos_billetera_tipo_check
-          CHECK (tipo IN ('comision_efectivo', 'recarga', 'recompensa_campana'));
+          CHECK (tipo IN ('comision_efectivo', 'comision_pago_movil_directo', 'recarga', 'recompensa_campana'));
         CREATE UNIQUE INDEX IF NOT EXISTS movimientos_billetera_recompensa_campana_idx
           ON movimientos_billetera(campana_repartidor_id, repartidor_id)
           WHERE tipo = 'recompensa_campana';

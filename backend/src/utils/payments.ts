@@ -9,6 +9,11 @@ export const estadoPagoAlCancelar = (metodoPago: string, estadoPago: string): st
 export const metodoPagoRequiereRevisionManual = (metodoPago: string): boolean =>
   metodoPago === 'pago_movil' || metodoPago === 'binance';
 
+export const metodoPagoDirectoRepartidor = (
+  metodoPago: string
+): metodoPago is 'efectivo' | 'pago_movil_repartidor' =>
+  metodoPago === 'efectivo' || metodoPago === 'pago_movil_repartidor';
+
 export const referenciaPagoValida = (referencia: unknown, metodoPago = 'pago_movil'): referencia is string =>
   metodoPago === 'binance'
     ? typeof referencia === 'string' && referencia.trim().length > 0 && referencia.trim().length <= 100

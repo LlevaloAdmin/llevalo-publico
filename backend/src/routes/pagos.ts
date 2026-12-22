@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import type { PoolClient } from 'pg';
 import { pool } from '../db';
-import { requireAdmin, requireAuth } from '../middleware/auth';
+import { requireAdmin, requireAuth, requireRole } from '../middleware/auth';
 import { adminActionRateLimit } from '../middleware/rateLimits';
 import { tablasPedidosListas } from './pedidos';
 import { obtenerTasasCambio } from '../utils/exchangeRates';
@@ -95,6 +95,63 @@ router.get('/config', async (req: Request, res: Response): Promise<any> => {
   } catch (error) {
     console.error('Error al consultar métodos de pago:', error);
     res.status(500).json({ error: 'No se pudieron cargar los métodos de pago.' });
+  }
+});
+
+router.get('/repartidor/pago-movil', requireRole('repartidor'), async (req: Request, res: Response): Promise<any> => {
+  const authUser = req.authUser;
+  if (!authUser) return res.status(401).json({ error: 'Sesión inválida.' });
+  try {
+    await asegurarTablasPago();
+    const result = await pool.query(
+      `SELECT banco, telefono, cedula, titular
+       FROM perfiles_pago_movil_repartidor WHERE repartidor_id = $1`,
+      [authUser.id]
+    );
+    res.json({
+      pagoMovil: result.rows[0] ?? { banco: '', telefono: '', cedula: '', titular: '' }
+    });
+  } catch (error) {
+    console.error('Error al cargar los datos de Pago Móvil del repartidor:', error);
+    res.status(500).json({ error: 'No se pudieron cargar tus datos de Pago Móvil.' });
+  }
+});
+
+router.put('/repartidor/pago-movil', requireRole('repartidor'), async (req: Request, res: Response): Promise<any> => {
+  const authUser = req.authUser;
+  if (!authUser) return res.status(401).json({ error: 'Sesión inválida.' });
+  const body = req.body ?? {};
+  const banco = typeof body.banco === 'string' ? body.banco.trim() : '';
+  const telefono = typeof body.telefono === 'string' ? body.telefono.trim() : '';
+  const cedula = typeof body.cedula === 'string' ? body.cedula.trim() : '';
+  const titular = typeof body.titular === 'string' ? body.titular.trim() : '';
+  const campos = [banco, telefono, cedula, titular];
+  const todosVacios = campos.every(value => !value);
+  const todosCompletos = campos.every(Boolean);
+  const telefonoValido = /^[+0-9()\-\s]{7,30}$/.test(telefono)
+    && telefono.replace(/\D/g, '').length >= 7
+    && telefono.replace(/\D/g, '').length <= 15;
+  if ((!todosVacios && !todosCompletos)
+    || banco.length > 100 || telefono.length > 30 || cedula.length > 30 || titular.length > 120
+    || (!todosVacios && (!telefonoValido || /[\u0000-\u001f]/.test(banco + cedula + titular)))) {
+    return res.status(400).json({ error: 'Completa datos válidos de Pago Móvil o deja todos los campos vacíos para desactivarlo.' });
+  }
+
+  try {
+    await asegurarTablasPago();
+    const result = await pool.query(
+      `INSERT INTO perfiles_pago_movil_repartidor (repartidor_id, banco, telefono, cedula, titular)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (repartidor_id) DO UPDATE
+       SET banco = EXCLUDED.banco, telefono = EXCLUDED.telefono, cedula = EXCLUDED.cedula,
+           titular = EXCLUDED.titular, actualizado_en = CURRENT_TIMESTAMP
+       RETURNING banco, telefono, cedula, titular`,
+      [authUser.id, banco, telefono, cedula, titular]
+    );
+    res.json({ pagoMovil: result.rows[0], activo: todosCompletos });
+  } catch (error) {
+    console.error('Error al guardar los datos de Pago Móvil del repartidor:', error);
+    res.status(500).json({ error: 'No se pudieron guardar tus datos de Pago Móvil.' });
   }
 });
 
@@ -276,7 +333,8 @@ router.put('/admin/binance', requireAdmin, adminActionRateLimit, async (req: Req
 router.put('/admin/metodos/:metodo', requireAdmin, adminActionRateLimit, async (req: Request, res: Response): Promise<void> => {
   const metodo = typeof req.params.metodo === 'string' ? req.params.metodo : '';
   const activo = req.body?.activo;
-  if (!['pago_movil', 'binance', 'efectivo'].includes(metodo) || typeof activo !== 'boolean') {
+  if (!['pago_movil', 'binance', 'efectivo', 'pago_movil_repartidor'].includes(metodo)
+    || typeof activo !== 'boolean') {
     res.status(400).json({ error: 'El método o su estado no son válidos.' });
     return;
   }
@@ -287,7 +345,18 @@ router.put('/admin/metodos/:metodo', requireAdmin, adminActionRateLimit, async (
     client = await pool.connect();
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(827341, 1)');
-    if (activo && metodo !== 'efectivo') {
+    if (activo && metodo === 'pago_movil_repartidor') {
+      const config = await client.query(
+        `SELECT 1 FROM perfiles_pago_movil_repartidor
+         WHERE banco <> '' AND telefono <> '' AND cedula <> '' AND titular <> ''
+         LIMIT 1`
+      );
+      if (config.rows.length === 0) {
+        await client.query('ROLLBACK');
+        res.status(409).json({ error: 'Al menos un repartidor debe configurar sus datos de Pago Móvil antes de activar este método.' });
+        return;
+      }
+    } else if (activo && metodo !== 'efectivo') {
       const config = metodo === 'pago_movil'
         ? await client.query(
           `SELECT 1 FROM configuracion_pago_movil

@@ -1,6 +1,11 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { estadoPagoAlCancelar, referenciaPagoValida, solicitudExpirada } = require('../dist/utils/payments.js');
+const {
+  estadoPagoAlCancelar,
+  metodoPagoDirectoRepartidor,
+  referenciaPagoValida,
+  solicitudExpirada
+} = require('../dist/utils/payments.js');
 
 test('automatically refunds a canceled order paid with corporate balance', () => {
   assert.equal(estadoPagoAlCancelar('saldo_corporativo', 'pagado'), 'reembolsado');
@@ -14,6 +19,17 @@ test('queues mobile-payment refunds for canceled paid or pending orders', () => 
 test('does not create refunds for unpaid cash orders or rejected payments', () => {
   assert.equal(estadoPagoAlCancelar('efectivo', 'pendiente'), 'pendiente');
   assert.equal(estadoPagoAlCancelar('pago_movil', 'rechazado'), 'rechazado');
+});
+
+test('direct courier mobile payments stay paid for refunds coordinated outside the app', () => {
+  assert.equal(estadoPagoAlCancelar('pago_movil_repartidor', 'pagado'), 'pagado');
+});
+
+test('identifies cash and courier mobile as direct payments, not platform payments', () => {
+  assert.equal(metodoPagoDirectoRepartidor('efectivo'), true);
+  assert.equal(metodoPagoDirectoRepartidor('pago_movil_repartidor'), true);
+  assert.equal(metodoPagoDirectoRepartidor('pago_movil'), false);
+  assert.equal(metodoPagoDirectoRepartidor('binance'), false);
 });
 
 test('accepts only numeric payment references up to 10 digits', () => {
