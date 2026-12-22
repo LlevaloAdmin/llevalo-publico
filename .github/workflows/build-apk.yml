@@ -3,6 +3,12 @@ name: Generar APK y Publicar en GitHub Releases
 on:
   push:
     branches: [ main ]
+    paths:
+      - 'frontend/android/**'
+      - 'frontend/capacitor.config.ts'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - 'frontend/resources/**'
 
 permissions:
   contents: write
