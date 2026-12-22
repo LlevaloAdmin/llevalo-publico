@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
   estadoPagoAlCancelar,
+  estadoPagoAlIniciarServicio,
   metodoPagoDirectoRepartidor,
   referenciaPagoValida,
   solicitudExpirada
@@ -30,6 +31,13 @@ test('identifies cash and courier mobile as direct payments, not platform paymen
   assert.equal(metodoPagoDirectoRepartidor('pago_movil_repartidor'), true);
   assert.equal(metodoPagoDirectoRepartidor('pago_movil'), false);
   assert.equal(metodoPagoDirectoRepartidor('binance'), false);
+});
+
+test('marks direct-to-courier payments as paid when service starts without changing platform payment states', () => {
+  assert.equal(estadoPagoAlIniciarServicio('efectivo', 'pendiente'), 'pagado');
+  assert.equal(estadoPagoAlIniciarServicio('pago_movil_repartidor', 'pendiente'), 'pagado');
+  assert.equal(estadoPagoAlIniciarServicio('pago_movil', 'pendiente'), 'pendiente');
+  assert.equal(estadoPagoAlIniciarServicio('binance', 'pagado'), 'pagado');
 });
 
 test('accepts only numeric payment references up to 10 digits', () => {

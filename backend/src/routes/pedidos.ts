@@ -7,7 +7,7 @@ import { requireAdmin, requireAuth, requireRole } from '../middleware/auth';
 import { ensureProfileColumns } from './auth';
 import { calcularGananciaRepartidor, calcularTarifa, comisionPorTipoVehiculo } from '../utils/pricing';
 import { obtenerConfiguracionTarifas } from '../utils/pricingSettings';
-import { estadoPagoAlCancelar, metodoPagoDirectoRepartidor, metodoPagoRequiereRevisionManual, referenciaPagoValida, solicitudExpirada } from '../utils/payments';
+import { estadoPagoAlCancelar, estadoPagoAlIniciarServicio, metodoPagoDirectoRepartidor, metodoPagoRequiereRevisionManual, referenciaPagoValida, solicitudExpirada } from '../utils/payments';
 import { registrarActividad } from '../utils/activity';
 import { codigoPedido } from '../utils/orderCode';
 import { desfaseHorarioValido, fechaIsoValida, horaPedidoValida } from '../utils/orderSearch';
@@ -2027,7 +2027,7 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
       await client.query('BEGIN');
       await tablasPedidosListas;
       const actual = await client.query(
-        `SELECT tipo_servicio, metodo_pago, estado_pago FROM pedidos
+        `SELECT tipo_servicio, metodo_pago, estado_pago, tarifa FROM pedidos
          WHERE id = $1 AND repartidor_id = $2 AND estado = 'aceptado'
          FOR UPDATE`,
         [id, authUser.id]
@@ -2038,26 +2038,39 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
       }
 
       const pedido = actual.rows[0];
-      if (pedido.metodo_pago !== 'no_aplica'
-        && pedido.metodo_pago !== 'efectivo'
-        && pedido.estado_pago !== 'pagado') {
+      const pagoDirecto = metodoPagoDirectoRepartidor(pedido.metodo_pago);
+      if (!pagoDirecto && pedido.metodo_pago !== 'no_aplica' && pedido.estado_pago !== 'pagado') {
         await client.query('ROLLBACK');
         return res.status(409).json({
-          error: pedido.metodo_pago === 'pago_movil_repartidor'
-            ? 'El repartidor debe confirmar el Pago Móvil recibido antes de iniciar el servicio.'
-            : 'El pago debe estar verificado antes de iniciar el viaje.'
+          error: 'El pago debe estar verificado antes de iniciar el servicio.'
         });
       }
+      const estadoPagoIniciado = estadoPagoAlIniciarServicio(pedido.metodo_pago, pedido.estado_pago);
 
       const update = await client.query(
         `UPDATE pedidos
          SET estado = 'entregado_repartidor',
              iniciado_en = COALESCE(iniciado_en, CURRENT_TIMESTAMP),
-             repartidor_llego_punto_a_en = CURRENT_TIMESTAMP
+             repartidor_llego_punto_a_en = CURRENT_TIMESTAMP,
+             estado_pago = $3,
+             pago_confirmado_por = CASE WHEN $4 THEN $1 ELSE pago_confirmado_por END,
+             pago_confirmado_en = CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE pago_confirmado_en END
          WHERE id = $2 AND repartidor_id = $1 AND estado = 'aceptado'
          RETURNING *`,
-        [authUser.id, id]
+        [authUser.id, id, estadoPagoIniciado, pagoDirecto]
       );
+      if (pagoDirecto && pedido.estado_pago !== 'pagado') {
+        const accionPago = pedido.metodo_pago === 'efectivo' ? 'efectivo_recibido' : 'pago_directo_confirmado';
+        const detallePago = pedido.metodo_pago === 'efectivo'
+          ? 'El repartidor confirmó la recepción del efectivo al iniciar el servicio.'
+          : 'El repartidor confirmó la recepción del Pago Móvil directo al iniciar el servicio.';
+        await client.query(
+          `INSERT INTO historial_pagos
+           (pedido_id, actor_id, actor_rol, accion, metodo_pago, estado_pago, monto, detalle)
+           VALUES ($1, $2, 'repartidor', $3, $4, 'pagado', $5, $6)`,
+          [id, authUser.id, accionPago, pedido.metodo_pago, pedido.tarifa, detallePago]
+        );
+      }
       await registrarActividad(
         client,
         authUser.id,
@@ -2132,10 +2145,7 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
       await tablasPedidosListas;
       const resultado = await client.query(
         `UPDATE pedidos
-         SET repartidor_llego_punto_b_en = CURRENT_TIMESTAMP,
-             estado_pago = CASE WHEN metodo_pago = 'efectivo' THEN 'pagado' ELSE estado_pago END,
-             pago_confirmado_por = CASE WHEN metodo_pago = 'efectivo' THEN $2 ELSE pago_confirmado_por END,
-             pago_confirmado_en = CASE WHEN metodo_pago = 'efectivo' THEN CURRENT_TIMESTAMP ELSE pago_confirmado_en END
+         SET repartidor_llego_punto_b_en = CURRENT_TIMESTAMP
          WHERE id = $1 AND repartidor_id = $2 AND estado = 'entregado_repartidor'
            AND cliente_confirmo_punto_a_en IS NOT NULL
            AND repartidor_llego_punto_b_en IS NULL
@@ -2147,14 +2157,6 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
         return res.status(409).json({ error: 'El cliente debe confirmar el inicio antes de que marques tu llegada al punto B.' });
       }
       const pedido = resultado.rows[0];
-      if (pedido.metodo_pago === 'efectivo') {
-        await client.query(
-          `INSERT INTO historial_pagos
-           (pedido_id, actor_id, actor_rol, accion, metodo_pago, estado_pago, monto, detalle)
-           VALUES ($1, $2, 'repartidor', 'efectivo_recibido', 'efectivo', 'pagado', $3, $4)`,
-          [id, authUser.id, pedido.tarifa, 'El repartidor confirmó la recepción del efectivo en el punto B.']
-        );
-      }
       await registrarActividad(
         client,
         authUser.id,
@@ -2199,8 +2201,30 @@ router.put('/:id/estado', async (req: Request, res: Response): Promise<any> => {
       }
       const pedido = resultado.rows[0] as PedidoFinalizacion;
       if (metodoPagoDirectoRepartidor(pedido.metodo_pago) && pedido.estado_pago !== 'pagado') {
-        await client.query('ROLLBACK');
-        return res.status(409).json({ error: 'Debes confirmar el pago directo recibido antes de finalizar.' });
+        const pagoRegistrado = await client.query(
+          `UPDATE pedidos
+           SET estado_pago = 'pagado',
+               pago_confirmado_por = $2,
+               pago_confirmado_en = COALESCE(pago_confirmado_en, CURRENT_TIMESTAMP)
+           WHERE id = $1 AND estado = 'entregado_repartidor'
+           RETURNING estado_pago, pago_confirmado_por, pago_confirmado_en`,
+          [id, authUser.id]
+        );
+        if (pagoRegistrado.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: 'No se pudo registrar el pago directo del servicio.' });
+        }
+        const accionPago = pedido.metodo_pago === 'efectivo' ? 'efectivo_recibido' : 'pago_directo_confirmado';
+        const detallePago = pedido.metodo_pago === 'efectivo'
+          ? 'El pago directo del servicio quedó registrado al finalizar.'
+          : 'El Pago Móvil directo quedó registrado al finalizar.';
+        await client.query(
+          `INSERT INTO historial_pagos
+           (pedido_id, actor_id, actor_rol, accion, metodo_pago, estado_pago, monto, detalle)
+           VALUES ($1, $2, 'repartidor', $3, $4, 'pagado', $5, $6)`,
+          [id, authUser.id, accionPago, pedido.metodo_pago, pedido.tarifa, detallePago]
+        );
+        Object.assign(pedido, pagoRegistrado.rows[0]);
       }
       const { pedidoFinalizado, saldoBilletera, comisionPagoDirecto } =
         await completarPedidoEnTransaccion(client, pedido);

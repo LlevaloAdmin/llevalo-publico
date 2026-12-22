@@ -1178,7 +1178,7 @@ export default function App() {
   const [campanasDisponibles, setCampanasDisponibles] = useState<CampanaDisponible[]>([]);
   const [campanaSeleccionada, setCampanaSeleccionada] = useState<number | null>(null);
   const [seccionAdmin, setSeccionAdmin] = useState<SeccionAdmin>('actividad');
-  const [seccionPerfil, setSeccionPerfil] = useState<'cuenta' | 'vehiculo' | 'reputacion' | 'ayuda' | 'legal'>('cuenta');
+  const [seccionPerfil, setSeccionPerfil] = useState<'cuenta' | 'vehiculo' | 'reputacion' | 'ayuda' | 'legal' | 'billetera'>('cuenta');
   const [modoBusquedaAdmin, setModoBusquedaAdmin] = useState<ModoBusquedaAdmin>('codigo');
   const [busquedaAdmin, setBusquedaAdmin] = useState('');
   const [fechaBusquedaAdmin, setFechaBusquedaAdmin] = useState('');
@@ -1332,9 +1332,6 @@ export default function App() {
   const [perfilEmpresa, setPerfilEmpresa] = useState<PerfilEmpresa | null>(null);
   const [ubicacionEmpresaSolicitud, setUbicacionEmpresaSolicitud] = useState<'origen' | 'destino' | null>(null);
   const [referenciaPago, setReferenciaPago] = useState('');
-  const [referenciaPagoDirectoCliente, setReferenciaPagoDirectoCliente] = useState('');
-  const [enviandoReferenciaPagoDirectoId, setEnviandoReferenciaPagoDirectoId] = useState<number | null>(null);
-  const [confirmandoPagoDirectoId, setConfirmandoPagoDirectoId] = useState<number | null>(null);
   const [datosPagoMovilRepartidor, setDatosPagoMovilRepartidor] = useState<DatosPagoMovilRepartidor>({
     banco: '', telefono: '', cedula: '', titular: ''
   });
@@ -1635,6 +1632,7 @@ export default function App() {
         localStorage.removeItem('llevalo_token');
         localStorage.removeItem('llevalo_usuario');
         setUsuario(null);
+        setSeccionPerfil('cuenta');
         setAvisosAdminActivos(false);
         setPedidosCargadosUsuarioId(null);
         snapshotAvisosRepartidorRef.current = null;
@@ -2578,6 +2576,7 @@ export default function App() {
       localStorage.setItem('llevalo_token', data.token);
       localStorage.setItem('llevalo_usuario', JSON.stringify(data.usuario));
       setUsuario(data.usuario);
+      setSeccionPerfil('cuenta');
       setFotoVehiculoLocal(data.usuario.vehiculo_foto || '');
       setPasajerosMaxCarro(data.usuario.pasajeros_max_carro == null ? '' : String(data.usuario.pasajeros_max_carro));
       setPesoMaximoMotoKg(data.usuario.peso_maximo_moto_kg == null ? '' : String(data.usuario.peso_maximo_moto_kg));
@@ -3577,8 +3576,7 @@ export default function App() {
     <section className={`space-y-3 rounded-2xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200 bg-slate-50'}`} aria-label={`Chat privado del pedido ${pedido.id}`}>
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h4 className={`text-xs font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Chat privado con {usuario?.rol === 'cliente' ? pedido.repartidor_nombre || 'el repartidor' : pedido.cliente_nombre}</h4>
-          <p className="text-[10px] text-slate-500">Mensajes, imágenes y audios · se conserva 7 días tras finalizar</p>
+          <h4 className={`text-xs font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Chat con {usuario?.rol === 'cliente' ? pedido.repartidor_nombre || 'el repartidor' : pedido.cliente_nombre}</h4>
         </div>
       </div>
       <div className={`max-h-64 space-y-2 overflow-y-auto rounded-xl p-2 ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
@@ -3595,7 +3593,7 @@ export default function App() {
             {mensaje.creado_en && <time className="mt-1 block text-[9px] opacity-60">{new Date(mensaje.creado_en).toLocaleString('es-VE')}</time>}
           </article>
         ))}
-        {mensajesChat.every(mensaje => mensaje.pedido_id !== pedido.id) && <p className="py-3 text-center text-[10px] text-slate-500">{soloLectura ? 'Aún no hay mensajes.' : 'Aún no hay mensajes. Puedes escribirle cuando quieras.'}</p>}
+        {mensajesChat.every(mensaje => mensaje.pedido_id !== pedido.id) && <p className="py-3 text-center text-[10px] text-slate-500">Aún no hay mensajes.</p>}
       </div>
       {!soloLectura && (
         <>
@@ -3605,7 +3603,7 @@ export default function App() {
             <button type="button" aria-label={grabandoAudio ? 'Detener grabación de audio' : 'Grabar audio'} onClick={() => void alternarGrabacionAudio(pedido.id)} className={`rounded-xl p-2 text-white ${grabandoAudio ? 'bg-red-600' : 'bg-emerald-600'}`}>{grabandoAudio ? <MicOff size={17} /> : <Mic size={17} />}</button>
             <button type="button" aria-label="Enviar mensaje" onClick={() => void enviarMensaje(pedido.id)} disabled={!nuevoMensajeTexto.trim()} className="rounded-xl bg-[#FF5722] p-2 text-white disabled:opacity-50"><Send size={17} /></button>
           </div>
-          {grabandoAudio && <p role="status" className="text-[10px] font-semibold text-red-600">Grabando… pulsa el micrófono de nuevo para enviar el audio.</p>}
+          {grabandoAudio && <p role="status" className="text-[10px] font-semibold text-[#D84315]">Grabando…</p>}
           {errorChat && <p role="alert" className="text-[10px] font-semibold text-red-600">{errorChat}</p>}
         </>
       )}
@@ -3634,44 +3632,6 @@ export default function App() {
       alert(error instanceof Error ? error.message : 'No se pudo actualizar el estado del pedido.');
     }
   }, [cargarBilleteraRepartidor, sincronizarDatos]);
-
-  const enviarReferenciaPagoDirecto = async (pedidoId: number) => {
-    const referencia = referenciaPagoDirectoCliente.trim();
-    if (!/^\d{1,10}$/.test(referencia)) {
-      alert('Ingresa una referencia de Pago Móvil válida.');
-      return;
-    }
-    setEnviandoReferenciaPagoDirectoId(pedidoId);
-    try {
-      const response = await authenticatedFetch(`${API_URL}/api/pedidos/${pedidoId}/pago-directo/referencia`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ referencia })
-      });
-      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo enviar la referencia'));
-      setReferenciaPagoDirectoCliente('');
-      await sincronizarDatos();
-    } catch (error) {
-      alert(error instanceof Error ? error.message : 'No se pudo enviar la referencia de Pago Móvil.');
-    } finally {
-      setEnviandoReferenciaPagoDirectoId(null);
-    }
-  };
-
-  const confirmarPagoMovilDirecto = async (pedidoId: number) => {
-    setConfirmandoPagoDirectoId(pedidoId);
-    try {
-      const response = await authenticatedFetch(`${API_URL}/api/pedidos/${pedidoId}/pago-directo/confirmar`, {
-        method: 'PUT'
-      });
-      if (!response.ok) throw new Error(await mensajeErrorApi(response, 'No se pudo confirmar el Pago Móvil'));
-      await sincronizarDatos();
-    } catch (error) {
-      alert(error instanceof Error ? error.message : 'No se pudo confirmar el Pago Móvil recibido.');
-    } finally {
-      setConfirmandoPagoDirectoId(null);
-    }
-  };
 
   const guardarSesionAutenticada = (data: { token: string; usuario: UsuarioSesion }) => {
     localStorage.setItem('llevalo_token', data.token);
@@ -4150,6 +4110,7 @@ export default function App() {
     localStorage.removeItem('llevalo_token');
     localStorage.removeItem('llevalo_usuario');
     setUsuario(null);
+    setSeccionPerfil('cuenta');
     setAvisosAdminActivos(false);
     setPedidosCargadosUsuarioId(null);
     snapshotAvisosRepartidorRef.current = null;
@@ -4555,17 +4516,15 @@ export default function App() {
     if (pedido.estado === 'pendiente') return 'Buscando repartidor';
     if (pedido.estado === 'postulado') return 'Elige un repartidor';
     if (pedido.estado === 'aceptado') return 'Repartidor asignado';
-    if (!pedido.cliente_confirmo_punto_a_en) return 'Confirma el inicio';
+    if (!pedido.cliente_confirmo_punto_a_en) return 'Repartidor en origen';
     if (!pedido.repartidor_llego_punto_b_en) return 'En camino';
-    if (pedido.metodo_pago === 'pago_movil_repartidor' && pedido.estado_pago !== 'pagado') return 'Pago pendiente';
     return 'En destino';
   };
   const estadoVisualRepartidor = (pedido: PedidoReal) => {
     if (pedido.estado === 'aceptado') return 'Hacia el origen';
-    if (!pedido.cliente_confirmo_punto_a_en) return 'En el origen';
+    if (!pedido.cliente_confirmo_punto_a_en) return 'Esperando inicio';
     if (!pedido.repartidor_llego_punto_b_en) return 'En camino al destino';
-    if (pedido.metodo_pago === 'pago_movil_repartidor' && pedido.estado_pago !== 'pagado') return 'Pago pendiente';
-    return 'Listo para finalizar';
+    return 'En destino';
   };
   const pagoPedidoCompleto = campanaCubreTotal || (Boolean(configuracionPago?.metodos?.[metodoPagoViaje])
     && (metodoPagoViaje === 'efectivo' || metodoPagoViaje === 'pago_movil_repartidor'
@@ -5236,11 +5195,11 @@ export default function App() {
                         <article key={pedido.id} className={`rounded-3xl border p-4 shadow-sm sm:p-5 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-white'}`}>
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div className="flex min-w-0 items-start gap-3">
-                              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${pedido.tipo_servicio === 'viajes' ? 'bg-emerald-100 text-emerald-700' : 'bg-orange-100 text-[#FF5722]'}`}>
+                              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-orange-100 text-[#FF5722]">
                                 {pedido.tipo_servicio === 'viajes' ? <CarFront size={19} /> : <Package size={19} />}
                               </span>
                               <div className="min-w-0">
-                                <h3 className="text-sm font-black">{etiquetaTipoServicio(pedido.tipo_servicio)} · {etiquetaTipoVehiculo(pedido.tipo_vehiculo)} · {codigoPedido(pedido.id)}</h3>
+                                <h3 className="text-sm font-black">{etiquetaTipoServicio(pedido.tipo_servicio)} · {etiquetaTipoVehiculo(pedido.tipo_vehiculo)}</h3>
                                 <details className="mt-1 text-xs text-slate-500">
                                   <summary className="cursor-pointer font-semibold">Mostrar ruta y fecha</summary>
                                   <p className="mt-2 break-words">{pedido.origen_texto} <ArrowRight size={12} className="mx-1 inline" /> {pedido.destino_texto}</p>
@@ -5293,11 +5252,11 @@ export default function App() {
                       <article key={pedido.id} className={`rounded-3xl border p-4 shadow-sm sm:p-5 ${darkMode ? 'border-slate-800 bg-slate-900' : 'border-orange-100 bg-white'}`}>
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="flex min-w-0 items-start gap-3">
-                            <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${pedido.tipo_servicio === 'viajes' ? 'bg-emerald-100 text-emerald-700' : 'bg-orange-100 text-[#FF5722]'}`}>
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-orange-100 text-[#FF5722]">
                               {pedido.tipo_servicio === 'viajes' ? <CarFront size={19} /> : <Package size={19} />}
                             </span>
                             <div className="min-w-0">
-                              <h3 className="text-sm font-black">{etiquetaTipoServicio(pedido.tipo_servicio)} · {etiquetaTipoVehiculo(pedido.tipo_vehiculo)} · {codigoPedido(pedido.id)}</h3>
+                              <h3 className="text-sm font-black">{etiquetaTipoServicio(pedido.tipo_servicio)} · {etiquetaTipoVehiculo(pedido.tipo_vehiculo)}</h3>
                               <details className="mt-1 text-xs text-slate-500">
                                 <summary className="cursor-pointer font-semibold">Mostrar ruta y fecha</summary>
                                 <p className="mt-2 break-words">{pedido.origen_texto} <ArrowRight size={12} className="mx-1 inline" /> {pedido.destino_texto}</p>
@@ -5837,7 +5796,7 @@ export default function App() {
                       <header className={`flex items-center justify-between gap-3 border-b p-4 ${darkMode ? 'border-slate-800' : 'border-orange-50'}`}>
                         <div>
                           <p className="text-[10px] font-black uppercase tracking-[0.14em] text-[#FF5722]">
-                            {pedidoActivoCliente.tipo_servicio === 'viajes' ? 'Tu viaje' : 'Tu envío'} · {codigoPedido(pedidoActivoCliente.id)}
+                            {pedidoActivoCliente.tipo_servicio === 'viajes' ? 'Tu viaje' : 'Tu envío'}
                           </p>
                           <h3 className={`mt-1 text-base font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>
                             {estadoVisualCliente(pedidoActivoCliente)}
@@ -5865,12 +5824,7 @@ export default function App() {
                           <p className="text-[11px] text-slate-500">{pedidoActivoCliente.descripcion}</p>
                         )}
                       {pedidoActivoCliente.metodo_pago && pedidoActivoCliente.metodo_pago !== 'no_aplica' && (
-                        <p className="flex items-center justify-between gap-3 text-[10px]">
-                          <span className="text-slate-500">{etiquetaMetodoPago(pedidoActivoCliente.metodo_pago)}</span>
-                          <span className={`font-bold ${pedidoActivoCliente.estado_pago === 'pagado' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                            {pedidoActivoCliente.estado_pago === 'pagado' ? 'Confirmado' : 'Pendiente'}
-                          </span>
-                        </p>
+                        <p className="text-[10px] text-slate-500">{etiquetaMetodoPago(pedidoActivoCliente.metodo_pago)}</p>
                       )}
 
                       {pedidoActivoCliente.metodo_pago === 'pago_movil_repartidor'
@@ -5881,22 +5835,6 @@ export default function App() {
                           <p><strong>Teléfono:</strong> {pedidoActivoCliente.repartidor_pago_telefono}</p>
                           <p><strong>Cédula/RIF:</strong> {pedidoActivoCliente.repartidor_pago_cedula}</p>
                           <p><strong>Titular:</strong> {pedidoActivoCliente.repartidor_pago_titular}</p>
-                          {pedidoActivoCliente.estado_pago === 'pagado' && (
-                            <p role="status" className="pt-1 font-bold text-emerald-700 dark:text-emerald-300">Pago confirmado</p>
-                          )}
-                          {pedidoActivoCliente.estado_pago !== 'pagado' && pedidoActivoCliente.referencia_pago && (
-                            <p role="status" className="pt-1 text-slate-500">Referencia {pedidoActivoCliente.referencia_pago} · esperando confirmación</p>
-                          )}
-                          {pedidoActivoCliente.estado_pago !== 'pagado'
-                            && !pedidoActivoCliente.referencia_pago
-                            && pedidoActivoCliente.repartidor_llego_punto_b_en && (
-                            <div className="flex gap-2 pt-2">
-                              <input type="text" inputMode="numeric" maxLength={10} value={referenciaPagoDirectoCliente} onChange={event => setReferenciaPagoDirectoCliente(event.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Referencia" className={`min-w-0 flex-1 rounded-lg border px-3 py-2 ${darkMode ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
-                              <button type="button" disabled={enviandoReferenciaPagoDirectoId === pedidoActivoCliente.id || !/^\d{1,10}$/.test(referenciaPagoDirectoCliente)} onClick={() => void enviarReferenciaPagoDirecto(pedidoActivoCliente.id)} className="rounded-lg bg-[#FF5722] px-3 py-2 font-bold text-white disabled:opacity-50">
-                                {enviandoReferenciaPagoDirectoId === pedidoActivoCliente.id ? 'Enviando…' : 'Enviar'}
-                              </button>
-                            </div>
-                          )}
                         </div>
                       )}
 
@@ -5948,7 +5886,7 @@ export default function App() {
                               <button type="button" onClick={() => void abrirPerfilPublico(pedidoActivoCliente.id, post.repartidor_id)} className="rounded-xl border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 transition hover:border-orange-300 hover:text-[#FF5722] dark:border-slate-700 dark:text-slate-300">
                                 Ver perfil
                               </button>
-                              <button onClick={() => aceptarPostulacion(pedidoActivoCliente.id, post)} className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700">
+                              <button onClick={() => aceptarPostulacion(pedidoActivoCliente.id, post)} className="rounded-xl bg-[#FF5722] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#E64A19]">
                                 Aceptar
                               </button>
                             </div>
@@ -6507,162 +6445,6 @@ export default function App() {
         {/* --- VISTA REPARTIDOR --- */}
         {activeTab === 'repartidor' && usuario?.rol === 'repartidor' && (
           <div className="space-y-6 py-4">
-            <details className={`rounded-2xl border shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900/90 text-white' : 'border-orange-100 bg-white'}`}>
-              <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 p-3">
-                <div>
-                  <p className="text-[9px] font-bold uppercase tracking-wider text-[#FF5722]">Billetera</p>
-                  <h2 className={`text-base font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Saldo y comisiones</h2>
-                </div>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {billeteraRepartidor && (
-                    <>
-                      <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${billeteraRepartidor.bloqueado ? 'bg-red-500/10 text-red-600 dark:text-red-300' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}>
-                        {billeteraRepartidor.bloqueado ? 'Bloqueada' : 'Habilitada'}
-                      </span>
-                      <span className="text-right">
-                        <span className="block text-xs font-black">
-                          {billeteraRepartidor.saldoUsd < 0 ? 'Deuda ' : 'Saldo '}
-                          ${Math.abs(billeteraRepartidor.saldoUsd).toFixed(2)} USD
-                        </span>
-                        <span className="block text-[10px] text-slate-500">
-                          {formatoMoneda(Math.abs(billeteraRepartidor.saldoUsd) * billeteraRepartidor.tasaBcv)}
-                        </span>
-                      </span>
-                    </>
-                  )}
-                  <ChevronDown size={16} className="text-slate-500" />
-                </div>
-              </summary>
-              <div className={`space-y-3 border-t p-3 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
-
-              {cargandoBilletera && !billeteraRepartidor ? (
-                <p className="text-xs text-slate-500">Cargando billetera…</p>
-              ) : billeteraRepartidor ? (
-                <>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <div className={`rounded-xl p-3 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
-                      <p className="text-[10px] font-bold uppercase text-slate-500">{billeteraRepartidor.saldoUsd < 0 ? 'Deuda actual' : 'Saldo disponible'}</p>
-                      <p className={`mt-0.5 text-base font-black ${billeteraRepartidor.saldoUsd < 0 ? 'text-amber-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                        ${Math.abs(billeteraRepartidor.saldoUsd).toFixed(2)} USD
-                      </p>
-                      <p className="text-[10px] text-slate-500">{formatoMoneda(Math.abs(billeteraRepartidor.saldoUsd) * billeteraRepartidor.tasaBcv)}</p>
-                    </div>
-                    <div className={`rounded-xl p-3 ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
-                      <p className="text-[10px] font-bold uppercase text-slate-500">Límite de deuda</p>
-                      <p className="mt-0.5 text-base font-black">${billeteraRepartidor.limiteDeudaUsd.toFixed(2)} USD</p>
-                      <p className="text-[10px] text-slate-500">{formatoMoneda(billeteraRepartidor.limiteDeudaUsd * billeteraRepartidor.tasaBcv)}</p>
-                    </div>
-                  </div>
-
-                  <form onSubmit={guardarDatosPagoMovilRepartidor} className={`space-y-2 rounded-2xl border p-3 ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-100 bg-slate-50'}`}>
-                    <div>
-                      <h3 className="text-xs font-black">Pago Móvil directo al repartidor</h3>
-                      <p className="mt-0.5 text-[10px] text-slate-500">Estos datos solo se mostrarán al cliente asignado después de que acepte tu postulación. Déjalos todos vacíos para no recibir Pago Móvil.</p>
-                    </div>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {([
-                        ['banco', 'Banco'],
-                        ['telefono', 'Teléfono afiliado'],
-                        ['cedula', 'Cédula o RIF'],
-                        ['titular', 'Nombre del titular']
-                      ] as const).map(([field, label]) => (
-                        <label key={field} className="block text-[10px] font-bold">
-                          {label}
-                          <input value={datosPagoMovilRepartidor[field]} maxLength={field === 'titular' ? 120 : field === 'banco' ? 100 : 30} onChange={event => setDatosPagoMovilRepartidor(current => ({ ...current, [field]: event.target.value }))} className={`mt-1 w-full rounded-lg border px-2.5 py-2 text-xs ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
-                        </label>
-                      ))}
-                    </div>
-                    {errorDatosPagoMovilRepartidor && <p role="alert" className="text-[10px] font-semibold text-red-600">{errorDatosPagoMovilRepartidor}</p>}
-                    {mensajeDatosPagoMovilRepartidor && <p role="status" className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">{mensajeDatosPagoMovilRepartidor}</p>}
-                    <button type="submit" disabled={guardandoDatosPagoMovilRepartidor} className="rounded-lg bg-[#FF5722] px-3 py-2 text-[10px] font-bold text-white disabled:opacity-50">
-                      {guardandoDatosPagoMovilRepartidor ? 'Guardando…' : 'Guardar datos'}
-                    </button>
-                  </form>
-
-                  {billeteraRepartidor.bloqueado && (
-                    <p role="alert" className={`rounded-xl border p-2.5 text-[11px] font-semibold ${darkMode ? 'border-red-900 bg-red-950/30 text-red-200' : 'border-red-200 bg-red-50 text-red-800'}`}>
-                      Alcanzaste el límite de deuda. No podrás recibir nuevos trabajos hasta que una recarga sea aprobada. Los servicios que ya tienes asignados no se afectan.
-                    </p>
-                  )}
-                  {billeteraRepartidor.tasaDesactualizada && (
-                    <p role="status" className="text-[10px] text-amber-600 dark:text-amber-300">Los equivalentes en bolívares usan la última tasa BCV disponible.</p>
-                  )}
-
-                  {billeteraRepartidor.recargaPendiente ? (
-                    <div className={`space-y-1 rounded-xl border p-3 text-[11px] ${darkMode ? 'border-amber-900 bg-amber-950/20 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
-                      <p className="font-black">Recarga pendiente de revisión</p>
-                      <p>${Number(billeteraRepartidor.recargaPendiente.monto_usd).toFixed(2)} USD · {formatoMoneda(Number(billeteraRepartidor.recargaPendiente.monto_bs))}</p>
-                      <p>Referencia {billeteraRepartidor.recargaPendiente.referencia} · enviada {new Date(billeteraRepartidor.recargaPendiente.creado_en).toLocaleString('es-VE')}</p>
-                    </div>
-                  ) : (
-                    <form onSubmit={enviarRecargaBilletera} className={`grid gap-2.5 rounded-2xl border p-3 md:grid-cols-2 ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-100 bg-slate-50'}`}>
-                      <div className="md:col-span-2">
-                        <h3 className="text-xs font-black">Recargar por Pago Móvil</h3>
-                        <p className="mt-0.5 text-[10px] text-slate-500">Transfiere y envía el monto y la referencia para revisión.</p>
-                      </div>
-                      {billeteraRepartidor.pagoMovil ? (
-                        <div className={`grid grid-cols-2 gap-x-3 gap-y-1 rounded-xl p-2.5 text-[10px] ${darkMode ? 'bg-slate-900' : 'bg-white'}`}>
-                          <p><strong>Banco:</strong> {billeteraRepartidor.pagoMovil.banco}</p>
-                          <p><strong>Teléfono:</strong> {billeteraRepartidor.pagoMovil.telefono}</p>
-                          <p><strong>Cédula/RIF:</strong> {billeteraRepartidor.pagoMovil.cedula}</p>
-                          <p><strong>Titular:</strong> {billeteraRepartidor.pagoMovil.titular}</p>
-                        </div>
-                      ) : (
-                        <p className="rounded-xl bg-amber-50 p-3 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">Los datos de Pago Móvil aún no están configurados. Contacta a administración.</p>
-                      )}
-                      <div className="space-y-2">
-                        <label className="block text-[10px] font-bold">
-                          {billeteraRepartidor.bloqueado ? 'Pago total para desbloquear' : 'Monto de recarga'}
-                          <input type="number" min={billeteraRepartidor.minimoRecargaUsd} max="99999999.99" step="0.01" required value={montoRecargaUsd} onChange={event => setMontoRecargaUsd(event.target.value)} className={`mt-1 w-full rounded-lg border px-2.5 py-2 text-xs ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
-                          <span className="mt-0.5 block font-normal text-slate-500">Mínimo ${billeteraRepartidor.minimoRecargaUsd.toFixed(2)} USD · {formatoMoneda(billeteraRepartidor.minimoRecargaUsd * billeteraRepartidor.tasaBcv)}</span>
-                        </label>
-                        <label className="block text-[10px] font-bold">
-                          Referencia de Pago Móvil
-                          <input type="text" inputMode="numeric" pattern="[0-9]{1,10}" maxLength={10} required value={referenciaRecarga} onChange={event => setReferenciaRecarga(event.target.value.replace(/\D/g, '').slice(0, 10))} className={`mt-1 w-full rounded-lg border px-2.5 py-2 text-xs ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
-                        </label>
-                      </div>
-                      <button type="submit" disabled={enviandoRecarga || !billeteraRepartidor.pagoMovil} className="rounded-xl bg-[#FF5722] px-3 py-2.5 text-[11px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 md:col-span-2">
-                        {enviandoRecarga ? 'Enviando…' : 'Enviar recarga para revisión'}
-                      </button>
-                    </form>
-                  )}
-                  {errorBilletera && <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs font-semibold text-red-700 dark:bg-red-950/30 dark:text-red-300">{errorBilletera}</p>}
-
-                  {billeteraRepartidor.movimientos.length > 0 && (
-                    <details className={`rounded-2xl border ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
-                      <summary className="cursor-pointer px-4 py-3 text-xs font-bold">Historial de movimientos ({billeteraRepartidor.movimientos.length})</summary>
-                      <div className="max-h-64 space-y-2 overflow-y-auto border-t border-slate-100 p-3 dark:border-slate-800">
-                        {billeteraRepartidor.movimientos.map((movimiento, index) => (
-                          <div key={movimiento.id ?? `${movimiento.tipo}-${movimiento.creado_en}-${index}`} className={`flex flex-wrap items-start justify-between gap-2 rounded-xl p-3 text-[11px] ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
-                            <div>
-                              <p className="font-bold">
-                                {movimiento.tipo === 'recarga'
-                                  ? 'Recarga aprobada'
-                                  : movimiento.tipo === 'recompensa_campana'
-                                    ? 'Recompensa de campaña'
-                                    : movimiento.tipo === 'comision_pago_movil_directo'
-                                      ? 'Comisión de Pago Móvil directo'
-                                      : 'Comisión de efectivo'}
-                              </p>
-                              <p className="mt-0.5 text-slate-500">{movimiento.detalle} · {new Date(movimiento.creado_en).toLocaleString('es-VE')}</p>
-                            </div>
-                            <div className="text-right">
-                              <p className="font-black">{Number(movimiento.monto_usd) < 0 ? '−' : '+'}${Math.abs(Number(movimiento.monto_usd)).toFixed(2)} USD</p>
-                              <p className="text-slate-500">{formatoMoneda(Math.abs(Number(movimiento.monto_usd)) * billeteraRepartidor.tasaBcv)}</p>
-                              <p className="text-slate-500">Saldo: ${Number(movimiento.saldo_resultante_usd).toFixed(2)} USD</p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </details>
-                  )}
-                </>
-              ) : errorBilletera ? (
-                <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs font-semibold text-red-700 dark:bg-red-950/30 dark:text-red-300">{errorBilletera}</p>
-              ) : null}
-              </div>
-            </details>
-
             <section className={`rounded-3xl border p-4 shadow-sm ${darkMode ? 'border-slate-800 bg-slate-900/90' : 'border-orange-100 bg-white'}`}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -6815,7 +6597,7 @@ export default function App() {
                     <header className={`flex items-center justify-between gap-3 border-b p-4 ${darkMode ? 'border-slate-800' : 'border-orange-50'}`}>
                       <div>
                         <p className="text-[10px] font-black uppercase tracking-[0.14em] text-[#FF5722]">
-                          {pedidoAsignadoRepartidor.tipo_servicio === 'viajes' ? 'Viaje' : 'Envío'} · {codigoPedido(pedidoAsignadoRepartidor.id)}
+                          {pedidoAsignadoRepartidor.tipo_servicio === 'viajes' ? 'Viaje' : 'Envío'}
                         </p>
                         <h3 className="mt-1 text-base font-black">{estadoVisualRepartidor(pedidoAsignadoRepartidor)}</h3>
                       </div>
@@ -6853,18 +6635,13 @@ export default function App() {
                         <p className="rounded-xl bg-slate-50 p-2.5 text-[11px] text-slate-600 dark:bg-slate-950 dark:text-slate-300">{pedidoAsignadoRepartidor.descripcion}</p>
                       )}
                       {pedidoAsignadoRepartidor.metodo_pago && pedidoAsignadoRepartidor.metodo_pago !== 'no_aplica' && (
-                        <p className="flex items-center justify-between text-[10px]">
-                          <span className="text-slate-500">{etiquetaMetodoPago(pedidoAsignadoRepartidor.metodo_pago)}</span>
-                          <span className={`font-bold ${pedidoAsignadoRepartidor.estado_pago === 'pagado' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                            {pedidoAsignadoRepartidor.estado_pago === 'pagado' ? 'Confirmado' : 'Pendiente'}
-                          </span>
-                        </p>
+                        <p className="text-[10px] text-slate-500">{etiquetaMetodoPago(pedidoAsignadoRepartidor.metodo_pago)}</p>
                       )}
                     </div>
                     {pedidoAsignadoRepartidor.estado === 'aceptado' && (
                       <div className="space-y-2">
                         <button onClick={() => cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'entregado_repartidor')} className="w-full bg-[#FF5722] hover:bg-[#F4511E] text-white text-xs font-bold py-3 rounded-xl transition cursor-pointer shadow-sm">
-                          {pedidoAsignadoRepartidor.tipo_servicio === 'viajes' ? 'Llegué al Punto A' : 'Llegué al Punto A / Retiré el pedido'}
+                          {pedidoAsignadoRepartidor.tipo_servicio === 'viajes' ? 'Iniciar viaje' : 'Iniciar envío'}
                         </button>
                         <button
                           type="button"
@@ -6882,31 +6659,14 @@ export default function App() {
 
                     {pedidoAsignadoRepartidor.estado === 'entregado_repartidor' && (
                       !pedidoAsignadoRepartidor.cliente_confirmo_punto_a_en ? (
-                        <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-                          Esperando inicio del cliente.
-                        </p>
+                        null
                       ) : !pedidoAsignadoRepartidor.repartidor_llego_punto_b_en ? (
-                        <button type="button" onClick={() => void cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'llego_punto_b')} className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700">
-                          {pedidoAsignadoRepartidor.metodo_pago === 'efectivo'
-                            ? 'Confirmar llegada y efectivo'
-                            : 'Llegué al destino'}
+                        <button type="button" onClick={() => void cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'llego_punto_b')} className="w-full rounded-xl bg-[#FF5722] py-3 text-xs font-bold text-white shadow-sm transition hover:bg-[#E64A19]">
+                          Llegué al destino
                         </button>
-                      ) : (
-                        pedidoAsignadoRepartidor.metodo_pago === 'pago_movil_repartidor'
-                          && pedidoAsignadoRepartidor.estado_pago !== 'pagado'
-                          ? pedidoAsignadoRepartidor.referencia_pago ? (
-                            <button type="button" disabled={confirmandoPagoDirectoId === pedidoAsignadoRepartidor.id} onClick={() => void confirmarPagoMovilDirecto(pedidoAsignadoRepartidor.id)} className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50">
-                              {confirmandoPagoDirectoId === pedidoAsignadoRepartidor.id ? 'Confirmando…' : 'Confirmar Pago Móvil recibido'}
-                            </button>
-                          ) : (
-                            <p role="status" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-                              Esperando referencia del cliente.
-                            </p>
-                          )
-                          : <button type="button" onClick={() => void cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'completado')} className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700">
-                            Finalizar servicio
-                          </button>
-                      )
+                      ) : <button type="button" onClick={() => void cambiarEstadoPedido(pedidoAsignadoRepartidor.id, 'completado')} className="w-full rounded-xl bg-[#FF5722] py-3 text-xs font-bold text-white shadow-sm transition hover:bg-[#E64A19]">
+                        Finalizar servicio
+                      </button>
                     )}
                     {renderChatPedido(pedidoAsignadoRepartidor)}
                   </div>
@@ -6924,8 +6684,7 @@ export default function App() {
                     {pedidosVisiblesRepartidor.length === 0 ? (
                       <div className={`border p-8 rounded-3xl text-center ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-orange-100'}`}>
                         <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-500/10 text-[#FF5722]"><Bike size={23} /></span>
-                        <p className={`mt-3 text-sm font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Todo tranquilo por ahora</p>
-                        <p className="mt-1 text-xs leading-relaxed text-slate-500">Las nuevas solicitudes aparecerán aquí. Puedes mantener activados los avisos para enterarte a tiempo.</p>
+                        <p className={`mt-3 text-sm font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>Sin trabajos disponibles</p>
                       </div>
                     ) : (
                       pedidosVisiblesRepartidor.map(p => {
@@ -6950,7 +6709,7 @@ export default function App() {
                             </div>
 
                             <p className="text-xs font-bold">{p.descripcion}</p>
-                            <span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-black ${p.empresa_nombre ? 'bg-violet-500/10 text-violet-600 dark:text-violet-300' : darkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
+                            <span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-black ${darkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
                               {p.empresa_nombre ? `Empresa · ${p.empresa_nombre}` : 'Cliente'}
                             </span>
                             <p className="text-[11px] text-slate-500"><strong>Origen:</strong> {p.origen_texto}</p>
@@ -6963,7 +6722,7 @@ export default function App() {
                               <div className={`rounded-xl border p-3 ${darkMode ? 'border-slate-700 bg-slate-950/70' : 'border-orange-100 bg-orange-50/60'}`}>
                                 <div className="mb-2 flex items-center justify-between gap-2 text-[10px] font-bold">
                                   <span className="inline-flex items-center gap-1.5 text-slate-500"><Clock size={13} /> Tiempo de respuesta</span>
-                                  <span className={segundosDisponibles > 10 ? 'text-[#FF5722]' : 'text-amber-600 dark:text-amber-400'}>
+                                  <span className="text-[#D84315]">
                                     {yaPostulado ? 'Esperando selección del cliente' : `${segundosDisponibles}s`}
                                   </span>
                                 </div>
@@ -6975,15 +6734,15 @@ export default function App() {
                                   aria-valuenow={segundosDisponibles}
                                   className={`h-1.5 overflow-hidden rounded-full ${darkMode ? 'bg-slate-800' : 'bg-orange-100'}`}
                                 >
-                                  <div className="h-full rounded-full bg-gradient-to-r from-[#FF5722] to-amber-400 transition-[width] duration-1000 ease-linear" style={{ width: `${progresoSolicitud}%` }} />
+                                  <div className="h-full rounded-full bg-[#FF5722] transition-[width] duration-1000 ease-linear" style={{ width: `${progresoSolicitud}%` }} />
                                 </div>
                               </div>
                             )}
 
                             {yaPostulado ? (
                               <div className="flex space-x-2">
-                                <div className="flex-1 bg-amber-500/10 text-amber-600 border border-amber-500/30 text-center py-2 rounded-xl text-xs font-bold">
-                                  Postulación Enviada (Esperando al cliente)
+                                <div className={`flex-1 rounded-xl border py-2 text-center text-xs font-bold ${darkMode ? 'border-slate-700 bg-slate-900 text-slate-300' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
+                                  Postulación enviada
                                 </div>
                                 <button onClick={() => cancelarPostulacion(p.id)} className="bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer">
                                   <XCircle size={16} />
@@ -7117,9 +6876,10 @@ export default function App() {
                 </div>
               )}
 
-              <nav aria-label="Secciones del perfil" className={`grid grid-cols-2 gap-2 border-b p-4 sm:grid-cols-3 lg:grid-cols-5 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+              <nav aria-label="Secciones del perfil" className={`grid grid-cols-2 gap-2 border-b p-4 sm:grid-cols-3 lg:grid-cols-6 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
                 {([
                   ['cuenta', 'Cuenta'],
+                  ...(usuario.rol === 'repartidor' ? [['billetera', 'Billetera'] as const] : []),
                   ...(usuario.rol === 'repartidor' ? [['vehiculo', 'Vehículo'] as const] : []),
                   ['reputacion', 'Calificaciones'],
                   ['ayuda', 'Ayuda y seguridad'],
@@ -7136,6 +6896,123 @@ export default function App() {
                   </button>
                 ))}
               </nav>
+
+              {usuario.rol === 'repartidor' && seccionPerfil === 'billetera' && (
+                <section className="space-y-4 p-5 md:p-8">
+                  {cargandoBilletera && !billeteraRepartidor ? (
+                    <p role="status" className="text-sm text-slate-500">Cargando…</p>
+                  ) : billeteraRepartidor ? (
+                    <>
+                      <div className={`grid gap-3 sm:grid-cols-2`}>
+                        <article className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
+                          <p className="text-xs font-semibold text-slate-500">{billeteraRepartidor.saldoUsd < 0 ? 'Deuda' : 'Saldo'}</p>
+                          <p className={`mt-1 text-xl font-black ${billeteraRepartidor.saldoUsd < 0 ? 'text-[#D84315]' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                            ${Math.abs(billeteraRepartidor.saldoUsd).toFixed(2)} USD
+                          </p>
+                          <p className="text-xs text-slate-500">{formatoMoneda(Math.abs(billeteraRepartidor.saldoUsd) * billeteraRepartidor.tasaBcv)}</p>
+                        </article>
+                        <article className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
+                          <p className="text-xs font-semibold text-slate-500">Límite de deuda</p>
+                          <p className="mt-1 text-xl font-black">${billeteraRepartidor.limiteDeudaUsd.toFixed(2)} USD</p>
+                          <p className="text-xs text-slate-500">{formatoMoneda(billeteraRepartidor.limiteDeudaUsd * billeteraRepartidor.tasaBcv)}</p>
+                        </article>
+                      </div>
+
+                      {billeteraRepartidor.bloqueado && (
+                        <p role="alert" className={`rounded-xl border p-3 text-xs ${darkMode ? 'border-orange-900 bg-orange-950/30 text-orange-200' : 'border-orange-200 bg-orange-50 text-[#9A3412]'}`}>
+                          Billetera bloqueada.
+                        </p>
+                      )}
+
+                      <form onSubmit={guardarDatosPagoMovilRepartidor} className={`space-y-3 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-100 bg-white'}`}>
+                        <h3 className="text-sm font-black">Datos de Pago Móvil</h3>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {([
+                            ['banco', 'Banco'],
+                            ['telefono', 'Teléfono'],
+                            ['cedula', 'Cédula o RIF'],
+                            ['titular', 'Titular']
+                          ] as const).map(([field, label]) => (
+                            <label key={field} className="block text-xs font-semibold">
+                              {label}
+                              <input value={datosPagoMovilRepartidor[field]} maxLength={field === 'titular' ? 120 : field === 'banco' ? 100 : 30} onChange={event => setDatosPagoMovilRepartidor(current => ({ ...current, [field]: event.target.value }))} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
+                            </label>
+                          ))}
+                        </div>
+                        {errorDatosPagoMovilRepartidor && <p role="alert" className="text-xs font-semibold text-[#B91C1C]">{errorDatosPagoMovilRepartidor}</p>}
+                        {mensajeDatosPagoMovilRepartidor && <p role="status" className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{mensajeDatosPagoMovilRepartidor}</p>}
+                        <button type="submit" disabled={guardandoDatosPagoMovilRepartidor} className="rounded-xl bg-[#FF5722] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">
+                          {guardandoDatosPagoMovilRepartidor ? 'Guardando…' : 'Guardar'}
+                        </button>
+                      </form>
+
+                      {billeteraRepartidor.recargaPendiente ? (
+                        <article className={`rounded-2xl border p-4 text-xs ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-100 bg-slate-50'}`}>
+                          <h3 className="font-bold">Recarga en revisión</h3>
+                          <p className="mt-1">${Number(billeteraRepartidor.recargaPendiente.monto_usd).toFixed(2)} USD · {formatoMoneda(Number(billeteraRepartidor.recargaPendiente.monto_bs))}</p>
+                          <p className="mt-1 text-slate-500">Ref. {billeteraRepartidor.recargaPendiente.referencia} · {new Date(billeteraRepartidor.recargaPendiente.creado_en).toLocaleDateString('es-VE')}</p>
+                        </article>
+                      ) : (
+                        <form onSubmit={enviarRecargaBilletera} className={`space-y-3 rounded-2xl border p-4 ${darkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-100 bg-white'}`}>
+                          <h3 className="text-sm font-black">Recargar saldo</h3>
+                          {billeteraRepartidor.pagoMovil ? (
+                            <div className={`grid grid-cols-1 gap-1 rounded-xl p-3 text-xs sm:grid-cols-2 ${darkMode ? 'bg-slate-900' : 'bg-slate-50'}`}>
+                              <p><strong>Banco:</strong> {billeteraRepartidor.pagoMovil.banco}</p>
+                              <p><strong>Teléfono:</strong> {billeteraRepartidor.pagoMovil.telefono}</p>
+                              <p><strong>Cédula/RIF:</strong> {billeteraRepartidor.pagoMovil.cedula}</p>
+                              <p><strong>Titular:</strong> {billeteraRepartidor.pagoMovil.titular}</p>
+                            </div>
+                          ) : (
+                            <p role="status" className="rounded-xl bg-slate-100 p-3 text-xs text-slate-600 dark:bg-slate-900 dark:text-slate-300">Pago Móvil de recargas no configurado.</p>
+                          )}
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <label className="block text-xs font-semibold">
+                              {billeteraRepartidor.bloqueado ? 'Monto para desbloquear' : 'Monto'}
+                              <input type="number" min={billeteraRepartidor.minimoRecargaUsd} max="99999999.99" step="0.01" required value={montoRecargaUsd} onChange={event => setMontoRecargaUsd(event.target.value)} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
+                              <span className="mt-1 block text-[11px] font-normal text-slate-500">Mínimo ${billeteraRepartidor.minimoRecargaUsd.toFixed(2)} · {formatoMoneda(billeteraRepartidor.minimoRecargaUsd * billeteraRepartidor.tasaBcv)}</span>
+                            </label>
+                            <label className="block text-xs font-semibold">
+                              Referencia
+                              <input type="text" inputMode="numeric" pattern="[0-9]{1,10}" maxLength={10} required value={referenciaRecarga} onChange={event => setReferenciaRecarga(event.target.value.replace(/\D/g, '').slice(0, 10))} className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-900 text-white' : 'border-slate-200 bg-white'}`} />
+                            </label>
+                          </div>
+                          {errorBilletera && <p role="alert" className="text-xs font-semibold text-[#B91C1C]">{errorBilletera}</p>}
+                          <button type="submit" disabled={enviandoRecarga || !billeteraRepartidor.pagoMovil} className="rounded-xl bg-[#FF5722] px-4 py-2.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                            {enviandoRecarga ? 'Enviando…' : 'Enviar recarga'}
+                          </button>
+                        </form>
+                      )}
+
+                      {billeteraRepartidor.movimientos.length > 0 && (
+                        <details className={`rounded-2xl border ${darkMode ? 'border-slate-800' : 'border-slate-100'}`}>
+                          <summary className="cursor-pointer px-4 py-3 text-sm font-bold">Movimientos ({billeteraRepartidor.movimientos.length})</summary>
+                          <div className="max-h-72 space-y-2 overflow-y-auto border-t border-slate-100 p-3 dark:border-slate-800">
+                            {billeteraRepartidor.movimientos.map((movimiento, index) => (
+                              <article key={movimiento.id ?? `${movimiento.tipo}-${movimiento.creado_en}-${index}`} className={`flex flex-wrap items-start justify-between gap-3 rounded-xl p-3 text-xs ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}>
+                                <div className="min-w-0">
+                                  <p className="font-bold">
+                                    {movimiento.tipo === 'recarga' ? 'Recarga'
+                                      : movimiento.tipo === 'recompensa_campana' ? 'Recompensa'
+                                        : movimiento.tipo === 'comision_pago_movil_directo' ? 'Comisión · Pago Móvil'
+                                          : 'Comisión · efectivo'}
+                                  </p>
+                                  <p className="mt-1 break-words text-slate-500">{movimiento.detalle} · {new Date(movimiento.creado_en).toLocaleDateString('es-VE')}</p>
+                                </div>
+                                <div className="shrink-0 text-right">
+                                  <p className="font-black">{Number(movimiento.monto_usd) < 0 ? '−' : '+'}${Math.abs(Number(movimiento.monto_usd)).toFixed(2)}</p>
+                                  <p className="text-slate-500">Saldo ${Number(movimiento.saldo_resultante_usd).toFixed(2)}</p>
+                                </div>
+                              </article>
+                            ))}
+                          </div>
+                        </details>
+                      )}
+                    </>
+                  ) : errorBilletera ? (
+                    <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs font-semibold text-red-700 dark:bg-red-950/30 dark:text-red-300">{errorBilletera}</p>
+                  ) : null}
+                </section>
+              )}
 
               {resumenCalificaciones && seccionPerfil === 'reputacion' && (
                 <section className={`border-b p-5 md:px-8 ${darkMode ? 'border-slate-800' : 'border-slate-100'}`} aria-labelledby="rating-history-title">

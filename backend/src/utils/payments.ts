@@ -14,6 +14,9 @@ export const metodoPagoDirectoRepartidor = (
 ): metodoPago is 'efectivo' | 'pago_movil_repartidor' =>
   metodoPago === 'efectivo' || metodoPago === 'pago_movil_repartidor';
 
+export const estadoPagoAlIniciarServicio = (metodoPago: string, estadoPago: string): string =>
+  metodoPagoDirectoRepartidor(metodoPago) ? 'pagado' : estadoPago;
+
 export const referenciaPagoValida = (referencia: unknown, metodoPago = 'pago_movil'): referencia is string =>
   metodoPago === 'binance'
     ? typeof referencia === 'string' && referencia.trim().length > 0 && referencia.trim().length <= 100
