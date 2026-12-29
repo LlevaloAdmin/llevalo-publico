@@ -28,7 +28,7 @@ router.post('/device-token', requireNotificationAccess, async (req: Request, res
   if (typeof token !== 'string' || token.length < 20 || token.length > 4096
     || (platform !== 'android' && platform !== 'web')
     || (disponible !== undefined && typeof disponible !== 'boolean')
-    || (req.authUser?.rol === 'cliente' && disponible === true)) {
+    || (!req.authUser?.es_admin && req.authUser?.rol === 'cliente' && disponible === true)) {
     return res.status(400).json({ error: 'El token, la plataforma o la disponibilidad no son válidos.' });
   }
 

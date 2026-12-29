@@ -5542,11 +5542,25 @@ export default function App() {
                         Nueva contraseña
                         <input type="password" required minLength={8} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} className={`mt-1 w-full rounded-xl border px-4 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`} />
                       </label>
+                      <div className={`rounded-xl border p-3 space-y-1.5 text-[11px] ${darkMode ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-slate-50'}`}>
+                        <p className="mb-1 font-bold text-slate-500">Requisitos de seguridad:</p>
+                        {([
+                          [tieneMinLength, 'Mínimo 8 caracteres'],
+                          [tieneMayuscula, 'Al menos una letra mayúscula (A-Z)'],
+                          [tieneMinuscula, 'Al menos una letra minúscula (a-z)'],
+                          [tieneNumero, 'Al menos un número (0-9)'],
+                          [tieneSigno, 'Al menos un signo o carácter especial (!@#$...)']
+                        ] as const).map(([cumple, texto]) => (
+                          <div key={texto} className={`flex items-center gap-1.5 ${cumple ? 'font-bold text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+                            {cumple ? <CheckCircle2 size={13} /> : <Circle size={13} />}
+                            <span>{texto}</span>
+                          </div>
+                        ))}
+                      </div>
                       <label className="block text-xs font-bold">
                         Confirmar contraseña
                         <input type="password" required minLength={8} maxLength={128} value={confirmarPassword} onChange={event => setConfirmarPassword(event.target.value)} className={`mt-1 w-full rounded-xl border px-4 py-2.5 text-sm ${darkMode ? 'border-slate-800 bg-slate-950 text-white' : 'border-slate-200 bg-slate-50'}`} />
                       </label>
-                      <p className="text-[11px] text-slate-500">Usa al menos 8 caracteres, mayúscula, minúscula, número y símbolo.</p>
                       <LegalDocuments darkMode={darkMode} />
                       <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs leading-relaxed ${darkMode ? 'border-slate-700 bg-slate-950 text-slate-300' : 'border-orange-200 bg-orange-50/70 text-slate-700'}`}>
                         <input

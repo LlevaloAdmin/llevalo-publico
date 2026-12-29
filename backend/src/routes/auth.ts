@@ -428,8 +428,8 @@ router.post('/register', emisionCorreoRateLimit, async (req: Request, res: Respo
 
     try {
       await enviarVerificacionCorreo(emailNormalizado, codigoCorreo);
-    } catch {
-      console.error('No se pudo enviar el correo de verificación del cliente.');
+    } catch (error) {
+      console.error('No se pudo enviar el correo de verificación del cliente:', error);
       return res.status(502).json({
         error: 'La cuenta quedó pendiente, pero no se pudo enviar el correo. Usa “Reenviar correo” para intentarlo de nuevo.',
         verificacion_pendiente: true,
@@ -509,8 +509,8 @@ router.post('/driver-applications', emisionCorreoRateLimit, async (req: Request,
 
     try {
       await enviarVerificacionCorreo(emailNormalizado, codigoCorreo);
-    } catch {
-      console.error('No se pudo enviar el correo de verificación de la postulación.');
+    } catch (error) {
+      console.error('No se pudo enviar el correo de verificación de la postulación:', error);
       return res.status(502).json({
         error: 'La postulación quedó pendiente, pero no se pudo enviar el correo. Usa “Reenviar correo” para intentarlo de nuevo.',
         verificacion_pendiente: true,
